@@ -325,6 +325,25 @@ describe.each(["convex", "sqlite"] as const)("overdue runs on %s", (kind) => {
       expect((await w.rawPatchSettings({ dunning: { lateFee: { enabled: false } } })).status).toBe(200);
     });
 
+    it.each([["10 percent", { type: "percent", amount: 10 }], ["flat 25", {}], ["10 percent capped at 40", { type: "percent", amount: 10, maxTotal: 40 }]] as const)(
+      "changes the default currency under %s fees without a revision, and the fees carry on as they were", async (_label, terms) => {
+        await w.fees(terms);
+        const id = await w.sent(150);
+        const before = (await w.readSettings()).dunning.lateFee;
+        // As the settings page sends it: the whole invoice group, no revision.
+        const { invoice } = await w.readSettings();
+        expect(await w.rawPatchSettings({ invoice: { ...invoice, defaultCurrency: "EUR" } })).toMatchObject({ status: 200 });
+        // Nothing a run charges changes: a plain percentage only follows the default currency.
+        const money = "maxTotal" in terms || !("type" in terms);
+        expect((await w.readSettings()).dunning.lateFee).toEqual(money ? before : { ...before, currency: "EUR" });
+        w.at(feeDue(5) + DAY);
+        const run = await w.run();
+        // A plain percentage is charged on any invoice. Amounts of money stay in the currency they were
+        // entered in, so this invoice, now in EUR, is not charged, and the run says why.
+        if (money) expect(run.notice).toMatch(/late-fee amounts are in USD.*default currency is now EUR/);
+        expect(await total(id)).toBe(money ? 150 : 165);
+      });
+
     it("turns fees on with the revision of a fresh read, and says so in the reply", async () => {
       const read = await w.readSettings() as Read;
       const on = await w.call2settings({ dunning: { lateFee: { enabled: true, type: "flat", amount: 25, currency: "USD" } }, revision: read.revision });

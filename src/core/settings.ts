@@ -195,7 +195,15 @@ export function settingsRevision(settings: Settings): string {
 
 /** Charging late fees, as a run would: reminders on and fees started. */
 const charging = (settings: Settings) => settings.dunning.enabled && lateFeesOn(settings.dunning.lateFee);
-const FEE_TERMS = ["type", "amount", "graceDays", "recurring", "maxTotal", "currency"] as const;
+const FEE_TERMS = ["type", "amount", "graceDays", "recurring", "maxTotal"] as const;
+/**
+ * Whether a save changes what late fees charge. The currency counts only when
+ * the terms name an amount of money: for a plain percentage the server rewrites
+ * it to the default currency on every save, and it changes nothing a run charges.
+ */
+const changesTerms = (was: LateFeePolicy, now: LateFeePolicy) =>
+  FEE_TERMS.some((term) => (was[term] ?? undefined) !== (now[term] ?? undefined))
+  || ((namesMoney(was) || namesMoney(now)) && was.currency !== now.currency);
 
 /**
  * Why a save must be refused for its revision, or undefined. A save that names
@@ -210,7 +218,7 @@ function revisionProblem(current: Settings, next: Settings, revision: string | u
   }
   if (revision !== undefined || !charging(next)) return undefined;
   const starts = !charging(current);
-  const changes = !starts && FEE_TERMS.some((term) => (current.dunning.lateFee[term] ?? undefined) !== (next.dunning.lateFee[term] ?? undefined));
+  const changes = !starts && changesTerms(current.dunning.lateFee, next.dunning.lateFee);
   if (!starts && !changes) return undefined;
   return `This change ${starts ? "turns late fees on" : "changes late fees that are being charged"}, so it must say which settings it is based on. Nothing was saved. Read the settings, then send this change again with "revision" set to the revision that read returned.`;
 }

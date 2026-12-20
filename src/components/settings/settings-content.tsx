@@ -112,28 +112,36 @@ export function SettingsContent({ authMode }: { authMode?: TallyAuth }) {
     );
   }
 
+  /** Save, and say so when the server refuses: a control that snaps back without a word looks broken. */
+  const save = async (patch: Parameters<typeof settingsRepo.update>[0]) => {
+    try { await settingsRepo.update(patch); return true; }
+    catch (error) {
+      showNotice(error instanceof Error && error.message ? error.message : "This could not be saved, so nothing has changed. Reload the page and try again.");
+      return false;
+    }
+  };
+
   const updateBusiness = async (patch: Partial<Settings["business"]>) => {
-    await settingsRepo.update({
+    await save({
       business: { ...settings.business, ...patch },
     });
   };
 
   const updateInvoice = async (patch: Partial<Settings["invoice"]>) => {
-    await settingsRepo.update({
+    await save({
       invoice: { ...settings.invoice, ...patch },
     });
   };
 
   const updateReckoning = async (patch: Partial<Settings["reckoning"]>) => {
-    await settingsRepo.update({
+    await save({
       reckoning: { ...settings.reckoning, ...patch },
     });
   };
 
   const updateAppearance = async (patch: Partial<Settings["appearance"]>) => {
     const next = { ...settings.appearance, ...patch };
-    await settingsRepo.update({ appearance: next });
-    setTheme(next.theme === "dark" ? "dark" : "light");
+    if (await save({ appearance: next })) setTheme(next.theme === "dark" ? "dark" : "light");
   };
 
   const moveCategory = async (index: number, dir: -1 | 1) => {
@@ -143,7 +151,7 @@ export function SettingsContent({ authMode }: { authMode?: TallyAuth }) {
     const t = list[index];
     list[index] = list[j];
     list[j] = t;
-    await settingsRepo.update({ expenseCategories: list });
+    await save({ expenseCategories: list });
   };
 
   const removeCategory = async (index: number) => {
@@ -152,7 +160,7 @@ export function SettingsContent({ authMode }: { authMode?: TallyAuth }) {
       showNotice("Keep at least one category.");
       return;
     }
-    await settingsRepo.update({ expenseCategories: list });
+    await save({ expenseCategories: list });
   };
 
   const addCategory = async () => {
@@ -162,10 +170,9 @@ export function SettingsContent({ authMode }: { authMode?: TallyAuth }) {
       showNotice("That category already exists.");
       return;
     }
-    await settingsRepo.update({
+    if (await save({
       expenseCategories: [...settings.expenseCategories, v],
-    });
-    setNewCategory("");
+    })) setNewCategory("");
   };
 
   const handleImport = async (file: File | null) => {
