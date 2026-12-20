@@ -309,6 +309,19 @@ describe.each(["convex", "sqlite"] as const)("overdue runs on %s", (kind) => {
     });
   });
 
+  it("warns in a settings preview when the change would start or change late fees", async () => {
+    const preview = (patch: object) => w.patchSettings(patch, "?dry_run=true");
+    expect((await preview({ dunning: { lateFee: { type: "flat", amount: 25 } } })).warnings).toEqual([]);
+    const { warnings } = await preview({ dunning: { lateFee: { enabled: true, type: "flat", amount: 25, graceDays: 5, recurring: "once" } } });
+    expect(warnings).toEqual([expect.stringMatching(/^Saving this turns late fees on\. Overdue invoices in USD are charged \$25\.00, once, after 5 grace days, with no maximum\. Only fees that fall due after you save are charged\.$/)]);
+    expect((await w.provider.getSettings()).dunning.lateFee.enabled).toBe(false);
+    await w.fees();
+    expect((await preview({ dunning: { lateFee: { enabled: true, amount: 25 } } })).warnings).toEqual([]);
+    expect((await preview({ dunning: { lateFee: { amount: 40 } } })).warnings).toEqual([expect.stringMatching(/^Saving this changes your late fees\..*\$40\.00/)]);
+    expect((await preview({ dunning: { lateFee: { enabled: false } } })).warnings).toEqual([]);
+    expect((await preview({ tax: { setAsidePercent: 0.2 } })).warnings).toEqual([]);
+  });
+
   describe("a percentage above 50", () => {
     it("is refused, however it gets there, and never stops fees from being turned off", async () => {
       await w.fees({ type: "percent", amount: 5 });

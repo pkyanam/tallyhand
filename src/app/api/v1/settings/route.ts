@@ -4,7 +4,7 @@ import { requireApiOrSession } from "../_lib/sync-auth";
 import { badRequest, ok, json } from "@/server/http";
 import { withIdempotency } from "../_lib/idempotency";
 import { settingsPatchSchema } from "@/server/validation";
-import { lateFeeProblem } from "@/core/settings";
+import { lateFeeProblem, lateFeeWarnings } from "@/core/settings";
 import { isDryRun } from "../_lib/query";
 
 export const runtime = "nodejs";
@@ -35,12 +35,15 @@ async function PATCHHandler(req: Request) {
   const body: unknown = await req.clone().json().catch(() => null);
   const parsed = settingsPatchSchema.safeParse(body);
   if (!parsed.success) return badRequest("Invalid settings patch", parsed.error.issues);
-  if (parsed.data.dunning?.lateFee) {
+  let warnings: string[] = [];
+  if (parsed.data.dunning) {
     // Storage refuses this too, but its message does not reach the caller from Convex.
-    const problem = lateFeeProblem(await getServerProvider().getSettings(), parsed.data);
+    const current = await getServerProvider().getSettings();
+    const problem = lateFeeProblem(current, parsed.data);
     if (problem) return badRequest(`${problem} Nothing was changed.`);
+    warnings = lateFeeWarnings(current, parsed.data);
   }
-  if (isDryRun(req)) return ok({ dryRun: true, valid: true, patch: parsed.data, warnings: [] });
+  if (isDryRun(req)) return ok({ dryRun: true, valid: true, patch: parsed.data, warnings });
   return withIdempotency(req, async () => ok(await getServerProvider().updateSettings(parsed.data)));
 }
 

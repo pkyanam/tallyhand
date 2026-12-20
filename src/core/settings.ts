@@ -1,5 +1,5 @@
 import { DEFAULT_SETTINGS, type Settings } from "@/core/entities";
-import { lateFeesOn, MAX_LATE_FEE_PERCENT, namesMoney, type LateFeePolicy } from "@/core/dunning";
+import { describeLateFee, lateFeesOn, MAX_LATE_FEE_PERCENT, namesMoney, type LateFeePolicy } from "@/core/dunning";
 import type { SettingsPatch } from "@/core/storage";
 
 /** Deep-merge persisted settings with defaults so new fields survive migrations. */
@@ -149,4 +149,14 @@ export function mergeSettings(current: Settings, patch: SettingsPatch, now = Dat
     id: "singleton",
   });
   return trackLateFeeTerms(current, merged, patch, now);
+}
+
+/** What a preview of a settings change must point out: that clients will be charged, and how much. */
+export function lateFeeWarnings(current: Settings, patch: SettingsPatch): string[] {
+  const unsaved = -1; // stands for the moment of saving
+  const { dunning } = mergeSettings(current, patch, unsaved);
+  const { currency } = dunning.lateFee;
+  if (!dunning.enabled || dunning.lateFee.appliesFrom !== unsaved || currency === undefined) return [];
+  const wasOn = current.dunning.enabled && lateFeesOn(current.dunning.lateFee);
+  return [`Saving this ${wasOn ? "changes your late fees" : "turns late fees on"}. ${describeLateFee(dunning.lateFee, currency)} Only fees that fall due after you save are charged.`];
 }

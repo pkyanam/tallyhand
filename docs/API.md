@@ -193,7 +193,8 @@ in Tallyhand runs it on a timer: you, your agent or your own scheduler do.
 fees worked on the hosted service stay paused until you do this. Settings then
 show `lateFee.appliesFrom` and `lateFee.currency`, which only the server sets.
 When you write settings back, send only the fields you change: sending
-`enabled: true` turns late fees on.
+`enabled: true` turns late fees on. Add `?dry_run=true` to see, in `warnings`,
+what a change would charge before you save it.
 
 - Only fees that fall due after `appliesFrom` are charged. It moves forward when
   you change the terms or turn reminders back on.
