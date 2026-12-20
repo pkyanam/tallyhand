@@ -14,16 +14,6 @@ const timestamps = {
   updatedAt: v.number(),
 };
 
-/**
- * What overdue runs have already done to an invoice. Optional: rows written
- * before these existed have none of them. Same shapes as `invoiceCreateSchema`.
- */
-export const overdueHistory = {
-  reminderLog: v.optional(v.array(v.object({ reminderDay: v.number(), sentAt: v.number() }))),
-  lateFeeApplications: v.optional(v.array(v.object({ appliedAt: v.number(), amount: v.number() }))),
-  overdueNotifiedAt: v.optional(v.number()),
-};
-
 export default defineSchema({
   financialMaintenance: defineTable({id:v.string(),progress:v.any(),lease:v.optional(v.object({token:v.string(),expiresAt:v.number()}))}).index("by_job",["id"]),
   financialGrants: defineTable({id:v.string(),userId:v.string(),workspaceId:v.string(),data:v.any(),revokedAt:v.union(v.number(),v.null())}).index("by_grant_id",["id"]).index("by_owner",["userId"]),
@@ -161,7 +151,6 @@ export default defineSchema({
     qrDescription: v.optional(v.string()),
     amountInWords: v.optional(v.boolean()),
     template: v.optional(v.string()),
-    ...overdueHistory,
     ...timestamps,
   })
     .index("by_user", ["userId"])

@@ -149,10 +149,6 @@ function toInvoice(d: DbRow): Invoice {
     qrDescription: dbOptStr(d, "qrDescription"),
     amountInWords: dbOptBool(d, "amountInWords"),
     template: dbOptStr(d, "template") as Invoice["template"],
-    // Dropping these on read would repeat reminders and charge late fees again.
-    reminderLog: d.reminderLog as Invoice["reminderLog"],
-    lateFeeApplications: d.lateFeeApplications as Invoice["lateFeeApplications"],
-    overdueNotifiedAt: dbOptNum(d, "overdueNotifiedAt"),
     createdAt: dbNum(d, "createdAt"), updatedAt: dbNum(d, "updatedAt"),
   };
 }
