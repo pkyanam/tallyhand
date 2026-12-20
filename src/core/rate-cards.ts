@@ -10,9 +10,9 @@
  *
  *   1. the project's own rate override
  *   2. a project card line whose label matches the work
- *   3. the newest project card's default rate
+ *   3. the newest project card default above zero
  *   4. a client card line whose label matches the work
- *   5. the newest client card's default rate
+ *   5. the newest client card default above zero
  *   6. the client's default rate
  *
  * A card applies only when the work STARTED between `effectiveFrom` and
@@ -20,6 +20,9 @@
  * is not archived. "Newest" is the latest `effectiveFrom`, then the latest
  * created. Labels match the entry's tags in order, then its name, ignoring
  * case; a matching line on any card in force beats a default in that scope.
+ *
+ * A default of 0 means the card has no default: work that matches none of its
+ * lines is priced as if the card were not there. A line set to 0 does mean 0.
  */
 import type { ID, Timestamped } from "./entities";
 
@@ -37,7 +40,7 @@ export interface RateCard extends Timestamped {
   /** When set, this card applies only to this project. */
   projectId?: ID;
   name: string;
-  /** Dollars per hour fallback for the card. */
+  /** Dollars per hour for work no line matches; 0 means the card sets none. */
   defaultRate: number;
   lines: RateCardLine[];
   /** ms epoch from which the card is effective. */
@@ -102,6 +105,7 @@ export function resolveRate(
     }
     return undefined;
   };
+  const defaultRate = (scope: RateCard[]) => scope.find((card) => card.defaultRate > 0)?.defaultRate;
   const projectCards = byRecency.filter(
     (c) => c.clientId === ctx.clientId && c.projectId === ctx.projectId,
   );
@@ -110,14 +114,10 @@ export function resolveRate(
   );
 
   if (ctx.projectId) {
-    const line = lineRate(projectCards);
-    if (line != null) return line;
-    if (projectCards.length > 0) return projectCards[0].defaultRate;
+    const rate = lineRate(projectCards) ?? defaultRate(projectCards);
+    if (rate != null) return rate;
   }
-  const line = lineRate(clientCards);
-  if (line != null) return line;
-  if (clientCards.length > 0) return clientCards[0].defaultRate;
-  return ctx.clientDefaultRate;
+  return lineRate(clientCards) ?? defaultRate(clientCards) ?? ctx.clientDefaultRate;
 }
 
 /** Active (effective right now, not archived) cards for a client. */

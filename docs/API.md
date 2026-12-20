@@ -208,7 +208,8 @@ curl -s -X POST $BASE/expenses/bulk -H "$H" -H 'Content-Type: application/json' 
   Invoice numbers are unique (409).
 - New drafts are priced at the project's rate override, else the rate card in
   force when the work started (project card before client card, matching line
-  before card default), else the client's default rate. Hours are exact and each
+  before card default), else the client's default rate. A card default of 0 means
+  the card sets none; a card line of 0 means free. Hours are exact and each
   line rounds half up to the cent once.
 - Deletes are guard-railed: clients/projects/tasks/expenses/schedules refuse with
   **409** while related records exist (`error.details` carries per-relation

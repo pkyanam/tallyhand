@@ -66,6 +66,28 @@ describe("rate cards set the price of new drafts (M5)", () => {
       "project line": 140, "project default": 130, "client line": 125, "client default": 110, Design: 120, override: 90 });
   });
 
+  it("treats a zero default as no default, so unmatched work keeps the rate it has without the card", async () => {
+    const { clientId, projectId } = await seed(100);
+    const line = (label: string, rate: number) => ({ id: label, label, rate });
+    await card(clientId, { defaultRate: 0, lines: [line("Design", 200), line("Travel", 0)] });
+    await seedTask(projectId, 60, { name: "Design" }); await seedTask(projectId, 60, { name: "Travel" });
+    await seedTask(projectId, 60, { name: "Other" });
+    const unbilled = (await cli.collectUnbilled(cliApi()))[0];
+    const invoice = await sweepLines(clientId);
+    const rates = Object.fromEntries(invoice.lineItems.map((l) => [l.description, l.rate]));
+    expect(rates).toEqual({ Design: 200, Travel: 0, Other: 100 }); // a line set to 0 still means 0
+    expect([invoice.total, unbilled.taskAmount]).toEqual([300, 300]);
+  });
+
+  it("passes a zero default on to the next rate in line", async () => {
+    const { clientId, projectId } = await seed(100);
+    await card(clientId, { defaultRate: 130, effectiveFrom: T0 - 60 * DAY });
+    await card(clientId, { defaultRate: 0, effectiveFrom: T0 - 2 * DAY });
+    await card(clientId, { defaultRate: 0, projectId, effectiveFrom: T0 - DAY });
+    await seedTask(projectId, 60);
+    expect((await sweepLines(clientId)).lineItems[0].rate).toBe(130);
+  });
+
   it("never reprices an invoice that already exists", async () => {
     const { clientId, projectId } = await seed(100);
     await seedTask(projectId, 60);
