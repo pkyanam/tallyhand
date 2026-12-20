@@ -28,7 +28,7 @@
  * tests pass recording fakes. See `postgres-isolation.test.ts`.
  */
 import { newId, now } from "@/core/id";
-import { normalizeSettings } from "@/core/settings";
+import { mergeSettings, normalizeSettings } from "@/core/settings";
 import { DEFAULT_SETTINGS } from "@/core/entities";
 import { formatInvoiceNumber } from "@/core/invoice";
 import { newShareLinkId } from "@/core/share";
@@ -799,27 +799,7 @@ export class PostgresStorageProvider implements StorageProvider, EncryptedSyncSt
 
   async updateSettings(patch: SettingsPatch): Promise<Settings> {
     const current = await this.getSettings();
-    const next = normalizeSettings({
-      ...current,
-      ...patch,
-      id: "singleton",
-      business: { ...current.business, ...patch.business },
-      invoice: { ...current.invoice, ...patch.invoice },
-      reckoning: { ...current.reckoning, ...(patch.reckoning ?? {}) },
-      appearance: { ...current.appearance, ...(patch.appearance ?? {}) },
-      expenseCategories: patch.expenseCategories ?? current.expenseCategories,
-      dunning: {
-        ...current.dunning,
-        ...(patch.dunning ?? {}),
-        lateFee: {
-          ...current.dunning.lateFee,
-          ...(patch.dunning?.lateFee ?? {}),
-        },
-      },
-      tax: { ...current.tax, ...(patch.tax ?? {}) },
-      analytics: { ...current.analytics, ...(patch.analytics ?? {}) },
-      pluginSettings: patch.pluginSettings ?? current.pluginSettings,
-    });
+    const next = mergeSettings(current, patch);
     await this.writeSettingsRow(next);
     return next;
   }

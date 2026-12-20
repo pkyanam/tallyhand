@@ -23,7 +23,7 @@ import { mkdirSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { newId, now } from "@/core/id";
-import { normalizeSettings } from "@/core/settings";
+import { mergeSettings, normalizeSettings } from "@/core/settings";
 import { DEFAULT_SETTINGS } from "@/core/entities";
 import { formatInvoiceNumber } from "@/core/invoice";
 import type {
@@ -896,33 +896,7 @@ export class SqliteStorageProvider implements StorageProvider {
 
   async updateSettings(patch: SettingsPatch): Promise<Settings> {
     const current = await this.getSettings();
-    const next = normalizeSettings({
-      ...current,
-      ...patch,
-      id: "singleton",
-      business: { ...current.business, ...patch.business },
-      invoice: { ...current.invoice, ...patch.invoice },
-      reckoning: {
-        ...current.reckoning,
-        ...(patch.reckoning ?? {}),
-      },
-      appearance: {
-        ...current.appearance,
-        ...(patch.appearance ?? {}),
-      },
-      expenseCategories: patch.expenseCategories ?? current.expenseCategories,
-      dunning: {
-        ...current.dunning,
-        ...(patch.dunning ?? {}),
-        lateFee: {
-          ...current.dunning.lateFee,
-          ...(patch.dunning?.lateFee ?? {}),
-        },
-      },
-      tax: { ...current.tax, ...(patch.tax ?? {}) },
-      analytics: { ...current.analytics, ...(patch.analytics ?? {}) },
-      pluginSettings: patch.pluginSettings ?? current.pluginSettings,
-    });
+    const next = mergeSettings(current, patch);
     this.db
       .prepare("INSERT OR REPLACE INTO settings (id, data) VALUES (?, ?)")
       .run("singleton", JSON.stringify(next));

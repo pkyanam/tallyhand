@@ -18,7 +18,7 @@ import { v, ConvexError } from "convex/values";
 import { ownerQuery as queryGeneric, ownerMutation as mutationGeneric, serverQuery, serverMutation } from "./access";
 import { DEFAULT_SETTINGS } from "../src/core/entities";
 import { taskPatchSchema } from "../src/server/validation";
-import { normalizeSettings } from "../src/core/settings";
+import { mergeSettings, normalizeSettings } from "../src/core/settings";
 import { formatInvoiceNumber } from "../src/core/invoice";
 import type { Invoice } from "../src/core/entities";
 import {
@@ -714,17 +714,7 @@ export const settingsUpdate = mutationGeneric({
       .withIndex("by_user", (q) => q.eq("userId", userId))
       .unique();
     const current = existing ? normalize(existing.data) : { ...DEFAULT_SETTINGS };
-    const p = (args.patch ?? {}) as Record<string, unknown>;
-    const next = normalize({
-      ...current,
-      ...p,
-      id: "singleton",
-      business: { ...current.business, ...(p.business ?? {}) },
-      invoice: { ...current.invoice, ...(p.invoice ?? {}) },
-      reckoning: { ...current.reckoning, ...(p.reckoning ?? {}) },
-      appearance: { ...current.appearance, ...(p.appearance ?? {}) },
-      expenseCategories: p.expenseCategories ?? current.expenseCategories,
-    });
+    const next = mergeSettings(current, args.patch ?? {});
     if (existing) await ctx.db.patch(existing._id, { data: next });
     else await ctx.db.insert("settings", { userId, data: next });
     return next;
