@@ -11,6 +11,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -21,9 +22,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { invoiceRepo, settingsRepo } from "@/lib/db/repos";
-import { firstOverdueRun, isOverdue, lateFeesOn, namesMoney, otherCurrencyNotice, planOverdue } from "@/core/dunning";
-import { workspaceCurrency } from "@/core/settings";
-import type { SettingsPatch } from "@/core/storage";
+import { describeLateFee, firstOverdueRun, isOverdue, lateFeesOn, namesMoney, otherCurrencyNotice, planOverdue, type LateFeePolicy } from "@/core/dunning";
+import { lateFeeProblem, workspaceCurrency } from "@/core/settings";
 import type { Settings } from "@/lib/db/types";
 import { formatCurrency } from "@/lib/utils";
 
@@ -31,22 +31,188 @@ import { formatCurrency } from "@/lib/utils";
 /* dunning                                                             */
 /* ------------------------------------------------------------------ */
 
+/** The late-fee fields as typed. Text, so that a field can be empty while it is being changed. */
+interface LateFeeEdits { type?: LateFeePolicy["type"]; amount?: string; graceDays?: string; recurring?: LateFeePolicy["recurring"]; maxTotal?: string }
+
+/**
+ * Late-fee terms are one decision. Nothing is saved while typing: the sentence
+ * above the buttons says what the terms on screen would charge, and saving them
+ * or turning fees on sends all of them together.
+ */
+function LateFeeTerms({ settings }: { settings: Settings }) {
+  const { dunning } = settings;
+  const saved = dunning.lateFee;
+  const [edits, setEdits] = React.useState<LateFeeEdits>({});
+  const [failed, setFailed] = React.useState<string | null>(null);
+  // On only once the terms were saved since fees began to work; see mergeSettings.
+  const feesOn = lateFeesOn(saved);
+  const feesPaused = saved.enabled && !feesOn;
+  const currency = workspaceCurrency(settings);
+
+  const shown = {
+    type: saved.type, amount: String(saved.amount), graceDays: String(saved.graceDays), recurring: saved.recurring,
+    maxTotal: saved.maxTotal === undefined ? "" : String(saved.maxTotal), ...edits,
+  };
+  const number = (text: string, whole = false) => {
+    const n = text.trim() === "" ? NaN : Number(text);
+    return Number.isFinite(n) && n >= 0 && (!whole || Number.isInteger(n)) ? n : undefined;
+  };
+  const amount = number(shown.amount), graceDays = number(shown.graceDays, true);
+  const maxTotal = shown.maxTotal.trim() === "" ? null : number(shown.maxTotal);
+  const terms = amount === undefined || graceDays === undefined || maxTotal === undefined ? null
+    : { type: shown.type, amount, graceDays, recurring: shown.recurring, maxTotal };
+  const dirty = !terms || terms.type !== saved.type || terms.amount !== saved.amount || terms.graceDays !== saved.graceDays
+    || terms.recurring !== saved.recurring || terms.maxTotal !== (saved.maxTotal ?? null);
+  // Once on, amounts of money stay in the currency they were turned on in.
+  const feeCurrency = feesOn && namesMoney(saved) ? saved.currency! : currency;
+  const currencyNotice = otherCurrencyNotice(saved, currency)
+    ?? (!feesOn && namesMoney(saved) && saved.currency !== undefined && saved.currency !== currency
+      ? `The amounts below were entered in ${saved.currency}. Your default currency is now ${currency}, so change them to ${currency} before you turn late fees on.` : undefined);
+  const problem = !terms
+    ? amount === undefined
+      ? shown.type === "percent" ? "Enter the rate, in percent." : `Enter the amount, in ${feeCurrency}.`
+      : "Enter whole grace days, and a maximum that is a number or blank."
+    : lateFeeProblem(settings, { dunning: { lateFee: terms } });
+
+  const edit = (change: LateFeeEdits) => { setFailed(null); setEdits((before) => ({ ...before, ...change })); };
+  const save = async (change: NonNullable<Parameters<typeof settingsRepo.update>[0]["dunning"]>["lateFee"]) => {
+    setFailed(null);
+    try {
+      await settingsRepo.update({ dunning: { lateFee: change } });
+      setEdits({});
+    } catch {
+      setFailed("This could not be saved, so nothing has changed. Try again.");
+    }
+  };
+  const disabled = !dunning.enabled;
+
+  return (
+    <>
+      <div className="flex items-center gap-2">
+        <Checkbox
+          id="latefee-enabled"
+          checked={feesOn}
+          aria-describedby="latefee-status latefee-charge"
+          onCheckedChange={(c) => {
+            if (c !== true) void save({ enabled: false });
+            else if (terms) void save({ enabled: true, ...terms });
+          }}
+          disabled={disabled || (!feesOn && problem !== undefined)}
+        />
+        <Label htmlFor="latefee-enabled" className="font-medium">
+          Apply late fees
+        </Label>
+      </div>
+      <p
+        id="latefee-status"
+        className={feesPaused ? "text-sm" : "text-xs text-muted-foreground"}
+      >
+        {feesOn
+          ? `On. Only fees that fall due after ${new Date(saved.appliesFrom!).toLocaleString()} are charged, the last time you turned fees on or changed these terms.`
+          : feesPaused
+            ? "Late fees are paused. Your terms were saved before fees worked here, so none has been or will be charged. Check the terms below, then tick this box to start. Only fees that fall due after that are charged."
+            : "Off. Check the terms below, then tick this box to start. Only fees that fall due after that are charged."}
+      </p>
+      {currencyNotice && <p role="status" className="text-sm">{currencyNotice}</p>}
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid gap-1.5">
+          <Label>Type</Label>
+          <Select
+            value={shown.type}
+            // A number typed for the other type means something else, so it is cleared.
+            onValueChange={(v) => edit({ type: v as LateFeePolicy["type"], amount: v === saved.type ? String(saved.amount) : "" })}
+            disabled={disabled}
+          >
+            <SelectTrigger aria-label="Late fee type">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="percent">Percent of invoice, before late fees</SelectItem>
+              <SelectItem value="flat">Flat amount</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="grid gap-1.5">
+          <Label htmlFor="latefee-amount">
+            {shown.type === "flat" ? `Amount (${feeCurrency})` : "Rate (%)"}
+          </Label>
+          <Input
+            id="latefee-amount"
+            type="number"
+            inputMode="decimal"
+            min={0}
+            value={shown.amount}
+            onChange={(e) => edit({ amount: e.target.value })}
+            disabled={disabled}
+          />
+        </div>
+        <div className="grid gap-1.5">
+          <Label htmlFor="latefee-grace">Grace period (days)</Label>
+          <Input
+            id="latefee-grace"
+            type="number"
+            inputMode="numeric"
+            min={0}
+            value={shown.graceDays}
+            onChange={(e) => edit({ graceDays: e.target.value })}
+            disabled={disabled}
+          />
+        </div>
+        <div className="grid gap-1.5">
+          <Label>Re-apply</Label>
+          <Select
+            value={shown.recurring}
+            onValueChange={(v) => edit({ recurring: v as LateFeePolicy["recurring"] })}
+            disabled={disabled}
+          >
+            <SelectTrigger aria-label="Late fee frequency">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="once">Once</SelectItem>
+              <SelectItem value="monthly">Every 30 days</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+      </div>
+      <div className="grid gap-1.5 max-w-xs">
+        <Label htmlFor="latefee-cap">Maximum total fees per invoice ({feeCurrency}), blank for none</Label>
+        <Input
+          id="latefee-cap"
+          type="number"
+          inputMode="decimal"
+          min={0}
+          value={shown.maxTotal}
+          onChange={(e) => edit({ maxTotal: e.target.value })}
+          placeholder="No cap"
+          disabled={disabled}
+        />
+      </div>
+      <p id="latefee-charge" role="status" className="text-sm">
+        {problem ?? `${feesOn && !dirty ? "" : feesOn ? "If you save: " : "If you turn late fees on: "}${describeLateFee({ ...saved, ...terms!, maxTotal: terms!.maxTotal ?? undefined }, feeCurrency)}`}
+      </p>
+      {failed && <p role="alert" className="text-sm text-destructive">{failed}</p>}
+      {dirty && (
+        <div className="flex gap-2">
+          <Button type="button" size="sm" disabled={disabled || problem !== undefined} onClick={() => { if (terms) void save(terms); }}>
+            Save late-fee terms
+          </Button>
+          <Button type="button" size="sm" variant="outline" onClick={() => { setFailed(null); setEdits({}); }}>
+            Cancel
+          </Button>
+        </div>
+      )}
+    </>
+  );
+}
+
 export function DunningCard({ settings }: { settings: Settings }) {
   const dunning = settings.dunning;
   const invoices = useLiveQuery(() => invoiceRepo.list(), []);
 
   const updateDunning = (patch: Partial<Settings["dunning"]>) =>
     settingsRepo.update({ dunning: patch });
-  const lateFee = dunning.lateFee;
-  const updateLateFee = (patch: NonNullable<NonNullable<SettingsPatch["dunning"]>["lateFee"]>) =>
-    settingsRepo.update({ dunning: { lateFee: patch } });
-  // On only once the terms were saved since fees began to work; see mergeSettings.
-  const feesOn = lateFeesOn(lateFee);
-  const feesPaused = lateFee.enabled && !feesOn;
   const currency = workspaceCurrency(settings);
-  // Once on, amounts stay in the currency they were turned on in.
-  const feeCurrency = feesOn && namesMoney(lateFee) ? lateFee.currency! : currency;
-  const currencyNotice = otherCurrencyNotice(lateFee, currency);
 
   const preview = React.useMemo(() => {
     if (!invoices || !dunning.enabled) return [];
@@ -121,133 +287,15 @@ export function DunningCard({ settings }: { settings: Settings }) {
         </div>
 
         <div className="space-y-4 rounded-md border p-4">
-          <div className="flex items-center gap-2">
-            <Checkbox
-              id="latefee-enabled"
-              checked={feesOn}
-              aria-describedby="latefee-status"
-              onCheckedChange={(c) =>
-                void updateLateFee({ enabled: c === true })
-              }
-              disabled={!dunning.enabled}
-            />
-            <Label htmlFor="latefee-enabled" className="font-medium">
-              Apply late fees
-            </Label>
-          </div>
-          <p
-            id="latefee-status"
-            className={feesPaused ? "text-sm" : "text-xs text-muted-foreground"}
-          >
-            {feesOn
-              ? `On. Only fees that fall due after ${new Date(lateFee.appliesFrom!).toLocaleString()} are charged, the last time you turned fees on or changed these terms.`
-              : feesPaused
-                ? "Late fees are paused. Your terms were saved before fees worked here, so none has been or will be charged. Check the terms below, then tick this box to start. Only fees that fall due after that are charged."
-                : "Off. Check the terms below, then tick this box to start. Only fees that fall due after that are charged."}
-          </p>
-          {currencyNotice && <p role="status" className="text-sm">{currencyNotice}</p>}
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="grid gap-1.5">
-              <Label>Type</Label>
-              <Select
-                value={dunning.lateFee.type}
-                onValueChange={(v) =>
-                  void updateLateFee({ type: v as "flat" | "percent" })
-                }
-                disabled={!dunning.enabled}
-              >
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="percent">Percent of invoice, before late fees</SelectItem>
-                  <SelectItem value="flat">Flat amount</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="grid gap-1.5">
-              <Label>
-                {dunning.lateFee.type === "flat" ? `Amount (${feeCurrency})` : "Rate (%)"}
-              </Label>
-              <Input
-                type="number"
-                inputMode="decimal"
-                min={0}
-                defaultValue={String(dunning.lateFee.amount)}
-                key={`fee-${dunning.lateFee.type}-${dunning.lateFee.amount}`}
-                onBlur={(e) => {
-                  const n = Number.parseFloat(e.target.value);
-                  if (Number.isFinite(n) && n >= 0)
-                    void updateLateFee({ amount: n });
-                }}
-                disabled={!dunning.enabled}
-              />
-            </div>
-            <div className="grid gap-1.5">
-              <Label>Grace period (days)</Label>
-              <Input
-                type="number"
-                inputMode="numeric"
-                min={0}
-                defaultValue={String(dunning.lateFee.graceDays)}
-                key={`grace-${dunning.lateFee.graceDays}`}
-                onBlur={(e) => {
-                  const n = Number.parseInt(e.target.value, 10);
-                  if (Number.isFinite(n) && n >= 0)
-                    void updateLateFee({ graceDays: n });
-                }}
-                disabled={!dunning.enabled}
-              />
-            </div>
-            <div className="grid gap-1.5">
-              <Label>Re-apply</Label>
-              <Select
-                value={dunning.lateFee.recurring}
-                onValueChange={(v) =>
-                  void updateLateFee({ recurring: v as "once" | "monthly" })
-                }
-                disabled={!dunning.enabled}
-              >
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="once">Once</SelectItem>
-                  <SelectItem value="monthly">Every 30 days</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-          <div className="grid gap-1.5 max-w-xs">
-            <Label htmlFor="latefee-cap">Maximum total fees per invoice ({feeCurrency}), blank for none</Label>
-            <Input
-              id="latefee-cap"
-              type="number"
-              inputMode="decimal"
-              min={0}
-              defaultValue={dunning.lateFee.maxTotal ?? ""}
-              key={`maxtotal-${dunning.lateFee.maxTotal ?? "none"}`}
-              onBlur={(e) => {
-                const raw = e.target.value.trim();
-                if (raw === "") {
-                  if (lateFee.maxTotal !== undefined) void updateLateFee({ maxTotal: null });
-                  return;
-                }
-                const n = Number.parseFloat(raw);
-                if (Number.isFinite(n) && n >= 0)
-                  void updateLateFee({ maxTotal: n });
-              }}
-              placeholder="No cap"
-              disabled={!dunning.enabled}
-            />
-          </div>
+          <LateFeeTerms settings={settings} />
           <p className="text-xs text-muted-foreground">
             A fee falls due once the due date and all grace days are over. It is
             added to the sent invoice as a line. Each run charges at most the
             current period&apos;s fee, and repeating a run adds nothing. A month with
             no run is not charged later. Invoices with a payment, an open
-            checkout or nothing owed are left alone. Flat amounts and the maximum
-            stay in the currency you turn fees on in.
+            checkout or nothing owed are left alone, and so are credit notes, pro
+            formas, estimates and quotes. A percentage is taken of the total
+            including tax.
           </p>
         </div>
 

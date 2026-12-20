@@ -207,10 +207,17 @@ When you write settings back, send only the fields you change: sending
   fees.
 - `maxTotal` limits the fees on one invoice, counting any you later deleted from
   it; `null` removes the limit.
-- Flat amounts and the limit are in the currency that was your default when you
-  turned late fees on (`lateFee.currency`). Invoices in another currency get no
-  fee under those terms. Changing your default currency does not change this; to
-  move, turn late fees off, check the amounts and turn them on again. An invoice
+- **The type and its amount are one decision.** A change of `type` must bring its
+  own `amount` in the same request; otherwise it is refused with a 400, because
+  the stored number would mean something else.
+- A percentage above 50 is refused as a mistake. If one is already stored, it is
+  not charged. Use a flat amount for a larger fee.
+- Flat amounts and the limit are in `lateFee.currency`: your default currency
+  when you turned late fees on, or when you first gave an amount of money to
+  percentage terms that had none. Invoices in another currency get no fee under
+  those terms. Changing your default currency does not change it. To move, turn
+  late fees off, then on again with every amount for the new currency; without
+  the amounts this is refused with a 400. An invoice
   that names no currency gets no such fee unless your default currency is USD.
 - Invoices with a recorded payment or an open online checkout are left alone. An
   abandoned checkout counts as open until Tallyhand learns that it expired.

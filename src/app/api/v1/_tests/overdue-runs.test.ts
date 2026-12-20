@@ -238,6 +238,101 @@ describe.each(["convex", "sqlite"] as const)("overdue runs on %s", (kind) => {
     });
   });
 
+  describe("a late-fee type changed on its own", () => {
+    const type = (value: "flat" | "percent", more: object = {}) => ({ dunning: { lateFee: { type: value, ...more } } });
+
+    it.each([["percent"], ["percent", "flat"]] as const)("never gives the stored number a new meaning (%s %s)", async (...clicks) => {
+      await w.settings({ invoice: { defaultCurrency: "INR" } });
+      await w.fees({ amount: 2000 });
+      await w.settings({ invoice: { defaultCurrency: "USD" } });
+      const usd = await w.sent(150, { currency: "USD" }), inr = await w.sent(90_000, { currency: "INR" });
+      const before = (await w.provider.getSettings()).dunning;
+      // Refused whoever asks: an older page or script straight to storage, or the API.
+      for (const click of clicks) if (click !== before.lateFee.type) await expect(w.settings(type(click))).rejects.toThrow();
+      const refused = await w.patchSettings(type("percent"));
+      expect(refused).toMatchObject({ status: 400, message: expect.stringMatching(/stands at 2000.*send the new amount together with the type/i) });
+      expect(await w.patchSettings(type("percent"), "?dry_run=true")).toMatchObject({ status: 400 });
+      expect((await w.provider.getSettings()).dunning).toEqual(before);
+      w.at(feeDue(5) + DAY); await w.run();
+      expect([await total(usd), await total(inr)]).toEqual([150, 92_000]);
+    });
+
+    it("is accepted with its own amount, and applies only to fees that fall due afterwards", async () => {
+      await w.settings({ invoice: { defaultCurrency: "INR" } });
+      await w.fees({ amount: 2000 });
+      await w.settings({ invoice: { defaultCurrency: "USD" } });
+      const early = await w.sent(200, { currency: "USD" });
+      w.at(feeDue(5) + DAY);
+      expect((await w.patchSettings(type("percent", { amount: 5 }))).status).toBe(200);
+      const late = await w.sent(200, { currency: "USD", dueDate: DUE + 20 * DAY });
+      w.at(feeDue(25) + DAY); await w.run();
+      expect([await total(early), await total(late)]).toEqual([200, 210]);
+      // A flat amount given now is in today's default currency, which is what the page shows beside it.
+      expect((await w.patchSettings(type("flat", { amount: 25 }))).status).toBe(200);
+      expect((await w.provider.getSettings()).dunning.lateFee).toMatchObject({ type: "flat", amount: 25, currency: "USD" });
+    });
+
+    it("is refused while fees are off or paused too, so the number is never carried over unseen", async () => {
+      await w.settings({ dunning: { lateFee: { type: "flat", amount: 40 } } });
+      expect((await w.patchSettings(type("percent"))).status).toBe(400);
+      expect((await w.patchSettings(type("flat"))).status).toBe(200); // no change
+    });
+  });
+
+  describe("a default currency changed while late fees are off", () => {
+    it("needs the amounts again before fees can be turned on", async () => {
+      await w.settings({ invoice: { defaultCurrency: "INR" } });
+      await w.fees({ amount: 2000, maxTotal: 9000 });
+      await w.settings({ dunning: { lateFee: { enabled: false } } });
+      await w.settings({ invoice: { defaultCurrency: "USD" } });
+      const id = await w.sent(150, { currency: "USD" });
+      // Neither alone, nor with only one of the two amounts.
+      for (const lateFee of [{ enabled: true }, { enabled: true, amount: 25 }, { enabled: true, maxTotal: 100 }]) {
+        expect(await w.patchSettings({ dunning: { lateFee } })).toMatchObject({ status: 400, message: expect.stringMatching(/entered in INR.*now USD/) });
+        await expect(w.settings({ dunning: { lateFee } })).rejects.toThrow();
+      }
+      w.at(feeDue(5) + DAY); await w.run();
+      expect(await total(id)).toBe(150);
+      expect((await w.patchSettings({ dunning: { lateFee: { enabled: true, amount: 25, maxTotal: 100 } } })).status).toBe(200);
+      const next = await w.sent(150, { currency: "USD", dueDate: DUE + 30 * DAY });
+      w.at(DUE + 40 * DAY); await w.run();
+      expect([await total(id), await total(next)]).toEqual([150, 175]);
+    });
+
+    it("does not stand in the way when the currency is the same, or the fee is only a percentage", async () => {
+      await w.fees({ amount: 25 });
+      await w.settings({ dunning: { lateFee: { enabled: false } } });
+      expect((await w.patchSettings({ dunning: { lateFee: { enabled: true } } })).status).toBe(200);
+      await w.settings({ dunning: { lateFee: { enabled: false, type: "percent", amount: 5 } } });
+      await w.settings({ invoice: { defaultCurrency: "EUR" } });
+      expect((await w.patchSettings({ dunning: { lateFee: { enabled: true } } })).status).toBe(200);
+    });
+  });
+
+  describe("a percentage above 50", () => {
+    it("is refused, however it gets there, and never stops fees from being turned off", async () => {
+      await w.fees({ type: "percent", amount: 5 });
+      for (const lateFee of [{ amount: 51 }, { type: "percent", amount: 2000 }, { enabled: true, amount: 500 }]) {
+        expect(await w.patchSettings({ dunning: { lateFee } })).toMatchObject({ status: 400, message: expect.stringMatching(/more than 50%/) });
+        await expect(w.settings({ dunning: { lateFee } } as never)).rejects.toThrow();
+      }
+      expect((await w.patchSettings({ dunning: { lateFee: { amount: 50 } } })).status).toBe(200);
+      expect((await w.patchSettings({ dunning: { lateFee: { enabled: false, type: "percent", amount: 2000 } } })).status).toBe(200);
+      expect((await w.patchSettings({ dunning: { lateFee: { enabled: true } } })).status).toBe(400);
+    });
+
+    it("already stored is not charged, and the run says so", async () => {
+      await w.fees({ type: "percent", amount: 5 });
+      const settings = await w.provider.getSettings(), data = { ...settings, dunning: { ...settings.dunning, lateFee: { ...settings.dunning.lateFee, amount: 2000 } } };
+      if (w.convex) await w.convex.run(async (ctx) => { const row = (await ctx.db.query("settings").first())!; await ctx.db.patch(row._id, { data }); });
+      else (w.provider as unknown as { db: { prepare(sql: string): { run(...a: unknown[]): void } } }).db.prepare("UPDATE settings SET data = ?").run(JSON.stringify(data));
+      const id = await w.sent(150);
+      w.at(feeDue(5) + DAY);
+      expect(reasons(await w.run(), id)).toContain("rate_too_high");
+      expect(await total(id)).toBe(150);
+    });
+  });
+
   describe("a late-fee line the customer reworded", () => {
     it("is still not part of what a percentage is taken of", async () => {
       await w.fees({ type: "percent", amount: 10, recurring: "monthly" });

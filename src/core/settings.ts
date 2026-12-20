@@ -1,5 +1,5 @@
 import { DEFAULT_SETTINGS, type Settings } from "@/core/entities";
-import { lateFeesOn, namesMoney } from "@/core/dunning";
+import { lateFeesOn, MAX_LATE_FEE_PERCENT, namesMoney, type LateFeePolicy } from "@/core/dunning";
 import type { SettingsPatch } from "@/core/storage";
 
 /** Deep-merge persisted settings with defaults so new fields survive migrations. */
@@ -56,14 +56,22 @@ function mergeGroup(current: Group, patch: Group): Group {
 /** Terms that decide a late fee. Changing one only affects fees that fall due afterwards. */
 const LATE_FEE_TERMS = ["type", "amount", "graceDays", "recurring", "maxTotal"] as const;
 
+/** Does this change give every amount of money in the terms it leads to? */
+const restatesMoney = (after: LateFeePolicy, change: NonNullable<SettingsPatch["dunning"]>["lateFee"]) =>
+  (after.type !== "flat" || change?.amount !== undefined) && (after.maxTotal == null || change?.maxTotal != null);
+
 /**
- * Keep `lateFee.appliesFrom` and `lateFee.currency`. No fee is charged without
- * them, and none that fell due before `appliesFrom`. It starts when a save says `enabled: true`, so terms saved
- * before fees worked stay paused until the customer turns fees on again. It
- * moves forward when the terms change or reminders are turned back on, and goes
- * when fees are turned off. The currency is fixed while the terms name an amount
- * of money: a new workspace currency must not turn 2,000 rupees into 2,000
- * dollars. Callers can set neither.
+ * Keep the two fields only the server sets.
+ *
+ * `appliesFrom`: no fee is charged without it, and none that fell due before it.
+ * It starts when a save says `enabled: true`, so terms saved before fees worked
+ * stay paused until the customer turns fees on again. It moves forward when the
+ * terms change or reminders are turned back on, and goes when fees are turned off.
+ *
+ * `currency`: what the amounts of money are in, so that 2,000 rupees never
+ * become 2,000 dollars. A new workspace currency does not change it. It is set
+ * when fees are turned on, when terms that named no money get their first
+ * amount, and when the amounts are entered while fees are off.
  */
 function trackLateFeeTerms(before: Settings, after: Settings, patch: SettingsPatch, now: number): Settings {
   const was = before.dunning.lateFee;
@@ -72,13 +80,17 @@ function trackLateFeeTerms(before: Settings, after: Settings, patch: SettingsPat
   delete lateFee.currency;
   if (lateFee.maxTotal == null) delete lateFee.maxTotal;
   const wasOn = lateFeesOn(was);
-  const confirmed = lateFee.enabled && (patch.dunning?.lateFee?.enabled === true || wasOn);
-  const changed = !wasOn || (after.dunning.enabled && !before.dunning.enabled)
-    || LATE_FEE_TERMS.some((term) => (was[term] ?? undefined) !== lateFee[term]);
-  return { ...after, dunning: { ...after.dunning,
-    lateFee: { ...lateFee, ...(confirmed
-      ? { appliesFrom: changed ? now : was.appliesFrom, currency: wasOn && namesMoney(was) ? was.currency : workspaceCurrency(after) }
-      : {}) } } };
+  const today = workspaceCurrency(after);
+  if (lateFee.enabled && (patch.dunning?.lateFee?.enabled === true || wasOn)) {
+    const changed = !wasOn || (after.dunning.enabled && !before.dunning.enabled)
+      || LATE_FEE_TERMS.some((term) => (was[term] ?? undefined) !== lateFee[term]);
+    lateFee.appliesFrom = changed ? now : was.appliesFrom;
+    lateFee.currency = wasOn && namesMoney(was) ? was.currency : today;
+  } else if (namesMoney(lateFee)) {
+    const currency = !wasOn && patch.dunning?.lateFee && restatesMoney(lateFee, patch.dunning.lateFee) ? today : was.currency;
+    if (currency !== undefined) lateFee.currency = currency;
+  }
+  return { ...after, dunning: { ...after.dunning, lateFee } };
 }
 
 export const workspaceCurrency = (settings: Settings) => (settings.invoice.defaultCurrency || "USD").toUpperCase();
@@ -86,17 +98,52 @@ export const workspaceCurrency = (settings: Settings) => (settings.invoice.defau
 /** For imported settings: whoever restores them turns late fees on again, seeing the terms. */
 export function pauseLateFees(settings: Settings): Settings {
   const lateFee = { ...settings.dunning.lateFee };
-  delete lateFee.appliesFrom;
-  delete lateFee.currency;
+  delete lateFee.appliesFrom; // `currency` stays: the amounts are still in it
   return { ...settings, dunning: { ...settings.dunning, lateFee } };
+}
+
+/** A settings change that is refused, with a message safe to show a customer. */
+export class SettingsRuleError extends Error {
+  readonly status = 400;
+}
+
+/**
+ * Why a late-fee change must be refused, or undefined. The type says what the
+ * amount means and the currency what it is worth, so they are one decision:
+ * 2,000 rupees must not become 2,000 percent, or 2,000 dollars, because only one
+ * of them was changed.
+ */
+export function lateFeeProblem(current: Settings, patch: SettingsPatch): string | undefined {
+  const change = patch.dunning?.lateFee;
+  if (!change) return undefined;
+  const was = current.dunning.lateFee;
+  const type = change.type ?? was.type, amount = change.amount ?? was.amount;
+  if (type !== was.type && change.amount === undefined) {
+    return `The late-fee amount stands at ${was.amount}${was.type === "percent" ? "%" : ` (a flat amount${was.currency ? ` in ${was.currency}` : ""})`}, which would mean something else as ${type === "percent" ? "a percentage" : "a flat amount"}. Send the new amount together with the type.`;
+  }
+  const concernsRate = change.type !== undefined || change.amount !== undefined || change.enabled === true;
+  // Turning fees off must always work, whatever is stored.
+  if (concernsRate && change.enabled !== false && type === "percent" && amount > MAX_LATE_FEE_PERCENT) {
+    return `A late fee of ${amount}% is more than ${MAX_LATE_FEE_PERCENT}%, which is taken for a mistake. Use a lower rate, or a flat amount.`;
+  }
+  const after: LateFeePolicy = { ...was, ...change, maxTotal: (change.maxTotal === undefined ? was.maxTotal : change.maxTotal) ?? undefined };
+  const today = workspaceCurrency({ ...current, invoice: { ...current.invoice, ...patch.invoice } });
+  if (change.enabled === true && !lateFeesOn(was) && namesMoney(after) && namesMoney(was)
+    && was.currency !== undefined && was.currency !== today && !restatesMoney(after, change)) {
+    return `Your late-fee amounts were entered in ${was.currency}, and your default currency is now ${today}. Send every amount again, for ${today}, together with enabled: true.`;
+  }
+  return undefined;
 }
 
 /**
  * Apply a settings patch: only the fields it names change, however deeply they
  * are nested. Lists are replaced whole. Every storage backend must use this, so
  * that changing one setting cannot reset its neighbours on some of them.
+ * Throws `SettingsRuleError` for a change that must not be stored.
  */
 export function mergeSettings(current: Settings, patch: SettingsPatch, now = Date.now()): Settings {
+  const problem = lateFeeProblem(current, patch);
+  if (problem) throw new SettingsRuleError(problem);
   const merged = normalizeSettings({
     ...(mergeGroup(current as unknown as Group, patch as Group) as unknown as Settings),
     id: "singleton",

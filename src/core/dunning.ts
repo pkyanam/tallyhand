@@ -38,8 +38,8 @@ export interface LateFeePolicy {
    */
   appliesFrom?: number;
   /**
-   * What currency a flat `amount` and `maxTotal` are in: the workspace currency
-   * when fees were turned on, set by the server. Changing the workspace currency
+   * What currency a flat `amount` and `maxTotal` are in, set by the server from
+   * the workspace currency (see `mergeSettings`). Changing the workspace currency
    * later does not change it, so a number never turns into other money.
    */
   currency?: string;
@@ -48,6 +48,9 @@ export interface LateFeePolicy {
 /** Do these terms name an amount of money, rather than only a percentage? */
 export const namesMoney = (policy: LateFeePolicy) => policy.type === "flat" || policy.maxTotal !== undefined;
 
+/** No ordinary late fee is larger, so a higher rate is taken for a slip. A flat amount can still be any size. */
+export const MAX_LATE_FEE_PERCENT = 50;
+
 /** Turned on since fees began to work, so that a run may charge them. */
 export const lateFeesOn = (policy: LateFeePolicy) =>
   policy.enabled && policy.appliesFrom !== undefined && policy.currency !== undefined;
@@ -55,7 +58,7 @@ export const lateFeesOn = (policy: LateFeePolicy) =>
 /** Why some invoices get no fee after the workspace currency changed, or undefined. */
 export const otherCurrencyNotice = (policy: LateFeePolicy, workspaceCurrency: string): string | undefined =>
   lateFeesOn(policy) && namesMoney(policy) && policy.currency !== workspaceCurrency
-    ? `Your late-fee amounts are in ${policy.currency}, and your default currency is now ${workspaceCurrency}. Only invoices in ${policy.currency} are charged. To charge in ${workspaceCurrency}, turn late fees off, check the amounts and turn them on again.`
+    ? `Your late-fee amounts are in ${policy.currency}, and your default currency is now ${workspaceCurrency}. Only invoices in ${policy.currency} are charged. To charge in ${workspaceCurrency}, turn late fees off, enter the amounts for ${workspaceCurrency} and turn them on again.`
     : undefined;
 
 export interface DunningConfig {
@@ -100,7 +103,7 @@ export type OverdueSkipReason =
   | "not_found" | "not_sent" | "not_overdue" | "reminders_off" | "nothing_owed" | "not_an_invoice"
   | "payment_recorded" | "payment_in_progress"
   | "before_first_run" | "grace_period" | "terms_not_confirmed" | "before_terms" | "before_last_change"
-  | "already_charged" | "cap_reached" | "other_currency" | "month_missed"
+  | "already_charged" | "rate_too_high" | "cap_reached" | "other_currency" | "month_missed"
   | "history_not_kept" | "failed";
 
 export interface OverdueSkip {
@@ -159,6 +162,15 @@ const formatAmount = (amount: number, currency: string) =>
 export function firstLateFeeAt(dueDate: number, graceDays: number): number {
   const dayOver = dueDate % MS_PER_DAY === 0 ? 1.5 * MS_PER_DAY : MS_PER_DAY;
   return dueDate + dayOver + graceDays * MS_PER_DAY;
+}
+
+/** One sentence saying what these terms charge, to show before they are saved. `currency` is for the amounts of money. */
+export function describeLateFee(policy: LateFeePolicy, currency: string): string {
+  const amount = policy.type === "flat" ? formatAmount(policy.amount, currency) : `${policy.amount}% of the invoice total`;
+  const times = policy.recurring === "once" ? "once" : "every 30 days";
+  const grace = policy.graceDays === 0 ? "starting the day after the due date" : `after ${policy.graceDays} grace day${policy.graceDays === 1 ? "" : "s"}`;
+  const cap = policy.maxTotal === undefined ? "with no maximum" : `up to ${formatAmount(policy.maxTotal, currency)} per invoice`;
+  return `Overdue invoices${namesMoney(policy) ? ` in ${currency}` : ""} are charged ${amount}, ${times}, ${grace}, ${cap}.`;
 }
 
 /**
@@ -234,6 +246,10 @@ function planLateFee(invoice: Invoice, policy: LateFeePolicy, now: number, works
   if (monthly && last > 0 && now - last < gap) {
     const again = Math.min(last + gap, dueAt + MONTH);
     return skip("already_charged", `No late fee: one was charged on ${day(last)}, less than ${gap / MS_PER_DAY} days ago. The next one can be charged on ${day(again)}.`, { nextAt: again });
+  }
+
+  if (policy.type === "percent" && policy.amount > MAX_LATE_FEE_PERCENT) {
+    return skip("rate_too_high", `No late fee: your rate is ${policy.amount}%, and more than ${MAX_LATE_FEE_PERCENT}% is never charged. Correct it in Settings.`, {});
   }
 
   const currency = (invoice.currency ?? workspaceCurrency).toUpperCase();

@@ -4,6 +4,7 @@ import { getServerProvider } from "@/server/provider";
 import { requireApiOrSession } from "../_lib/sync-auth";
 import { withIdempotency } from "../_lib/idempotency";
 import { settingsPatchSchema } from "@/server/validation";
+import { lateFeeProblem } from "@/core/settings";
 import { badRequest, ok, json } from "@/server/http";
 import { isDryRun } from "../_lib/query";
 import { ONBOARDING_INTENTS, onboardingReadiness } from "@/server/agent-onboarding";
@@ -21,6 +22,10 @@ async function POSTHandler(req: Request) {
   const denied = await requireApiOrSession(req, { preview: "query or body" }); if (denied) return denied;
   const parsed = configureSchema.safeParse(await req.clone().json().catch(() => null));
   if (!parsed.success) return badRequest("Invalid onboarding configuration", parsed.error.issues);
+  if (parsed.data.settings.dunning?.lateFee) {
+    const problem = lateFeeProblem(await getServerProvider().getSettings(), parsed.data.settings);
+    if (problem) return badRequest(`${problem} Nothing was changed.`);
+  }
   if (parsed.data.dryRun || isDryRun(req)) return ok({ dryRun: true, valid: true, patch: parsed.data.settings, warnings: [] });
   return withIdempotency(req, async () => {
     try {

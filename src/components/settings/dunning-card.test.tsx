@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 /** What the settings page says and saves about late fees. */
 import React from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { DEFAULT_SETTINGS, type Invoice, type Settings } from "@/core/entities";
 
 const update = vi.hoisted(() => vi.fn());
@@ -18,48 +18,97 @@ const box = () => screen.getByRole("checkbox", { name: "Apply late fees" });
 beforeEach(() => { update.mockReset(); invoices.list = []; });
 afterEach(cleanup);
 
+const field = (name: RegExp) => screen.getByLabelText(name) as HTMLInputElement;
+const type = (name: RegExp, value: string) => fireEvent.change(field(name), { target: { value } });
+const choose = async (list: string, option: RegExp) => {
+  fireEvent.keyDown(screen.getByRole("combobox", { name: list }), { key: "ArrowDown" });
+  fireEvent.keyDown(await screen.findByRole("option", { name: option }), { key: "Enter" });
+};
+const saveButton = () => screen.queryByRole("button", { name: "Save late-fee terms" }) as HTMLButtonElement | null;
+const DEFAULT_TERMS = { type: "percent", amount: 1.5, graceDays: 30, recurring: "monthly", maxTotal: null };
+beforeAll(() => { Element.prototype.scrollIntoView = () => {}; Element.prototype.hasPointerCapture = () => false; });
+
 describe("late fees in settings", () => {
-  it("shows fees saved before they worked as paused, and how to start them", () => {
+  it("shows fees saved before they worked as paused, and turns them on with every term on screen", async () => {
     page({ enabled: true });
     expect(box().getAttribute("aria-checked")).toBe("false");
     expect(screen.getByText(/Late fees are paused.*tick this box to start/)).toBeTruthy();
+    expect(screen.getByText("If you turn late fees on: Overdue invoices are charged 1.5% of the invoice total, every 30 days, after 30 grace days, with no maximum.")).toBeTruthy();
     fireEvent.click(box());
-    expect(update).toHaveBeenCalledWith({ dunning: { lateFee: { enabled: true } } });
+    await waitFor(() => expect(update).toHaveBeenCalledWith({ dunning: { lateFee: { enabled: true, ...DEFAULT_TERMS } } }));
   });
 
   it("shows since when fees apply, and turns them off", () => {
     page({ enabled: true, appliesFrom: Date.UTC(2027, 0, 1), currency: "USD" });
     expect(box().getAttribute("aria-checked")).toBe("true");
     expect(screen.getByText(/^On\. Only fees that fall due after/)).toBeTruthy();
+    expect(saveButton()).toBeNull();
     fireEvent.click(box());
     expect(update).toHaveBeenCalledWith({ dunning: { lateFee: { enabled: false } } });
   });
 
-  it("clears the cap when the field is emptied, and saves nothing when it already was", () => {
-    page({ enabled: true, appliesFrom: 1, currency: "USD", maxTotal: 50 });
-    const cap = screen.getByLabelText(/Maximum total fees/);
-    fireEvent.change(cap, { target: { value: "" } });
-    fireEvent.blur(cap);
-    expect(update).toHaveBeenCalledWith({ dunning: { lateFee: { maxTotal: null } } });
-    cleanup(); update.mockReset();
-    page({ enabled: true, appliesFrom: 1, currency: "USD" });
-    fireEvent.blur(screen.getByLabelText(/Maximum total fees/));
+  it("saves nothing when only the type is changed: the number must be entered again", async () => {
+    page({ enabled: true, appliesFrom: 1, type: "flat", amount: 2000, recurring: "once", graceDays: 5, currency: "INR" });
+    await choose("Late fee type", /Percent/);
+    expect(field(/Rate \(%\)/).value).toBe("");
+    expect(screen.getByText("Enter the rate, in percent.")).toBeTruthy();
+    expect(saveButton()!.disabled).toBe(true);
+    type(/Rate/, "2000");
+    expect(screen.getByText(/more than 50%, which is taken for a mistake/)).toBeTruthy();
+    expect(saveButton()!.disabled).toBe(true);
+    type(/Rate/, "5");
+    expect(screen.getByText("If you save: Overdue invoices are charged 5% of the invoice total, once, after 5 grace days, with no maximum.")).toBeTruthy();
     expect(update).not.toHaveBeenCalled();
+    fireEvent.click(saveButton()!);
+    await waitFor(() => expect(update).toHaveBeenCalledWith({ dunning: { lateFee: { type: "percent", amount: 5, graceDays: 5, recurring: "once", maxTotal: null } } }));
+  });
+
+  it("restores the stored number when the type is put back, or on Cancel", async () => {
+    page({ enabled: true, appliesFrom: 1, type: "flat", amount: 2000, currency: "INR" });
+    await choose("Late fee type", /Percent/);
+    await choose("Late fee type", /Flat/);
+    expect(field(/Amount \(INR\)/).value).toBe("2000");
+    expect(saveButton()).toBeNull();
+    type(/Amount/, "3");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(field(/Amount \(INR\)/).value).toBe("2000");
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("clears the cap when the field is emptied", async () => {
+    page({ enabled: true, appliesFrom: 1, currency: "USD", maxTotal: 50 });
+    type(/Maximum total fees/, "");
+    fireEvent.click(saveButton()!);
+    await waitFor(() => expect(update).toHaveBeenCalledWith({ dunning: { lateFee: DEFAULT_TERMS } }));
   });
 
   it("shows amounts in the currency they were turned on in, and says so when the default has changed", () => {
     page({ enabled: true, appliesFrom: 1, type: "flat", amount: 2000, currency: "INR" });
     expect(screen.getByText("Amount (INR)")).toBeTruthy();
+    expect(screen.getByText(/^Overdue invoices in INR are charged INR 2000\.00/)).toBeTruthy();
     expect(screen.getByText(/amounts are in INR, and your default currency is now USD\. Only invoices in INR are charged\./)).toBeTruthy();
     cleanup();
     page({ enabled: false, type: "flat", amount: 2000 });
     expect(screen.getByText("Amount (USD)")).toBeTruthy();
     expect(screen.queryByText(/default currency is now/)).toBeNull();
+    cleanup();
+    page({ enabled: false, type: "flat", amount: 2000, currency: "INR" });
+    expect(screen.getByText(/were entered in INR\. Your default currency is now USD, so change them/)).toBeTruthy();
+    expect(screen.getByText(/^If you turn late fees on: Overdue invoices in USD are charged \$2000\.00/)).toBeTruthy();
   });
 
-  it("lets the terms be checked before fees are turned on", () => {
-    page({ enabled: false });
-    expect((screen.getByLabelText(/Maximum total fees/) as HTMLInputElement).disabled).toBe(false);
+  it("says when a change could not be saved, and keeps what was typed", async () => {
+    update.mockRejectedValue(new Error("synthetic"));
+    page({ enabled: true, appliesFrom: 1, currency: "USD" });
+    type(/Rate/, "3");
+    fireEvent.click(saveButton()!);
+    expect((await screen.findByRole("alert")).textContent).toMatch(/nothing has changed/);
+    expect(field(/Rate/).value).toBe("3");
+  });
+
+  it("cannot be turned on with a stored percentage that is taken for a mistake", () => {
+    page({ enabled: true, type: "percent", amount: 2000 });
+    expect((box() as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("previews what a run would do, with the reason for what it would skip", () => {

@@ -22,6 +22,7 @@ import { createConvexFinancialStore } from "@/lib/financial/convex-store";
 import { SqliteFinancialStore } from "@/lib/financial/sqlite-store";
 import { makeSqliteProvider, tempDbPath } from "@/server/sqlite-provider";
 import { POST as runRoute } from "../dunning/run/route";
+import { PATCH as settingsRoute } from "../settings/route";
 import { jsonBody, makeRequest, readJson, TEST_TOKEN } from "./helpers";
 
 const modules = import.meta.glob("../../../../../convex/**/*.{ts,js}");
@@ -75,6 +76,12 @@ export async function openWorkspace(kind: "convex" | "sqlite") {
     provider, store, convex,
     at: (ms: number) => { vi.setSystemTime(ms); },
     settings: (patch: SettingsPatch) => provider.updateSettings(patch),
+    /** Save settings through the API. */
+    async patchSettings(patch: object, query = "") {
+      const { status, body } = await readJson(await settingsRoute(makeRequest(`/api/v1/settings${query}`, { method: "PATCH", body: jsonBody(patch) })));
+      const reply = body as { data?: { warnings?: string[] }; error?: { message: string } } | null;
+      return { status, message: reply?.error?.message, warnings: reply?.data?.warnings };
+    },
     /** Turn late fees on, the way the settings page does: every term, in one save. */
     fees: (terms: object = {}) => provider.updateSettings({ dunning: { lateFee:
       { enabled: true, type: "flat", amount: 25, graceDays: 5, recurring: "once", ...terms } } }),
