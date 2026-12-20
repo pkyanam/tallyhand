@@ -233,8 +233,14 @@ export const recurringScheduleCreateSchema = z
     ...syncTimestamps,
   })
   .strict();
-export const recurringSchedulePatchSchema =
-  recurringScheduleCreateSchema.partial();
+/**
+ * `.partial()` keeps a field's `.default()`, so a patch that only pauses a
+ * schedule would also carry `lineItems: []` and erase its lines. A field with
+ * a create default must be declared again here without one.
+ */
+export const recurringSchedulePatchSchema = recurringScheduleCreateSchema
+  .partial()
+  .extend({ lineItems: z.array(recurringLineInputSchema).optional() });
 
 // -- retainers -----------------------------------------------------------
 export const retainerCreateSchema = z
