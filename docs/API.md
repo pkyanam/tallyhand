@@ -199,7 +199,8 @@ show `lateFee.appliesFrom`.
   given without a time zone ends 12 hours later, so it has ended everywhere.
 - A one-time fee is charged once, ever. A monthly fee is charged once per 30
   days. A run charges only for the 30 days it runs in; a month without a run is
-  not charged later, so schedule a run at least monthly, better daily.
+  not charged later, so schedule a run daily or weekly. Two fees are always at
+  least 15 days apart, and at least 30 after you change the terms.
 - A percentage is taken of the invoice without earlier late fees.
 - `maxTotal` limits the fees on one invoice; `null` removes the limit.
 - Flat amounts and the limit are in the currency that was your default when you

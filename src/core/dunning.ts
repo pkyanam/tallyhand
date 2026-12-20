@@ -220,15 +220,20 @@ function planLateFee(invoice: Invoice, policy: LateFeePolicy, now: number, works
 
   if (!monthly && applied.length > 0) return skip("already_charged", "No late fee: the one-time fee has already been charged.");
   if (monthly && (applied.length > period || last >= dueAt)) return skip("already_charged", `No late fee: this month's fee has already been charged.${later}`);
-  // Moving the grace days moves the periods, so after a change also keep a month between fees.
-  if (monthly && last > 0 && appliesFrom > last && now - last < MONTH) {
-    return skip("already_charged", `No late fee: one was charged on ${day(last)}, less than 30 days ago.${later}`);
-  }
   if (dueAt < appliesFrom) {
     return skip("before_terms", `No late fee: it fell due on ${day(dueAt)}, before you turned on or last changed your late-fee terms on ${day(appliesFrom)}.${later}`);
   }
   if (dueAt < invoice.updatedAt) {
     return skip("before_last_change", `No late fee: it fell due on ${day(dueAt)}, before this invoice was last sent or changed on ${day(invoice.updatedAt)}.${later}`);
+  }
+
+  // A late run and then an early one could charge two periods on one day. Half a
+  // period apart loses nothing for anyone who runs at least every two weeks.
+  // Moving the grace days moves the periods, so after a change wait a whole one.
+  const gap = appliesFrom > last ? MONTH : MONTH / 2;
+  if (monthly && last > 0 && now - last < gap) {
+    const again = Math.min(last + gap, dueAt + MONTH);
+    return skip("already_charged", `No late fee: one was charged on ${day(last)}, less than ${gap / MS_PER_DAY} days ago. The next one can be charged on ${day(again)}.`, { nextAt: again });
   }
 
   const currency = (invoice.currency ?? workspaceCurrency).toUpperCase();

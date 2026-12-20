@@ -283,6 +283,22 @@ describe.each(["convex", "sqlite"] as const)("overdue runs on %s", (kind) => {
     });
   });
 
+  describe("monthly fees around the turn of a period", () => {
+    it("are at least 15 days apart, and none is lost when runs are regular", async () => {
+      await w.fees({ recurring: "monthly" });
+      const id = await w.sent(100);
+      w.at(feeDue(5) + 30 * DAY - HOUR); await w.run(); // the last hour of the first period
+      for (const [days, expected] of [[30, 125], [44, 125], [45, 150], [59, 150], [60, 175]]) {
+        w.at(feeDue(5) + days * DAY); await w.run();
+        expect(await total(id), `day ${days}`).toBe(expected);
+      }
+      w.at(START);
+      const weekly = await w.sent(100);
+      for (let d = 0; d < 180; d += 7) { w.at(feeDue(5) + d * DAY); await w.run({ invoiceIds: [weekly] }); }
+      expect((await w.invoice(weekly)).lateFeeApplications).toHaveLength(6);
+    });
+  });
+
   describe("an invoice on which nothing is owed", () => {
     const line = (amount: number) => ({ id: "li", description: "Free work", quantity: 1, rate: amount, amount, sourceType: "manual" as const });
     /** Stored directly: the API refuses negative lines, but an imported or older record can have one. */
