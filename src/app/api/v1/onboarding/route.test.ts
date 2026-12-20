@@ -29,6 +29,16 @@ describe("agent onboarding", () => {
     await POST(makeRequest("/api/v1/onboarding", { method: "POST", body: JSON.stringify({ settings: { business: { name: "Changed" } } }), headers: { "Idempotency-Key": "configure" } }));
     expect((await getServerProvider().getSettings()).business.name).toBe("Actual Studio");
   });
+  it("refuses and warns about late fees the way the settings route does", async () => {
+    const setup = async (lateFee: object, dryRun = false) => {
+      const res = await POST(makeRequest("/api/v1/onboarding", { method: "POST", body: JSON.stringify({ settings: { dunning: { lateFee } }, dryRun }) }));
+      return { status: res.status, body: await res.json() };
+    };
+    for (const dryRun of [true, false])
+      expect(await setup({ type: "flat" }, dryRun)).toMatchObject({ status: 400, body: { error: { message: expect.stringMatching(/Send the new amount together with the type\. Nothing was changed\./) } } });
+    const { body } = await setup({ enabled: true, type: "flat", amount: 25, currency: "USD" }, true);
+    expect(body.data.warnings).toEqual([expect.stringMatching(/^Saving this turns late fees on\..*\$25\.00/)]);
+  });
   it("rejects invalid input, unknown intent, and missing credentials", async () => {
     expect((await GET(makeRequest("/api/v1/onboarding?intent=unknown"))).status).toBe(400);
     expect((await GET(makeRequest("/api/v1/onboarding", {}, false))).status).toBe(401);
