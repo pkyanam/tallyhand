@@ -41,10 +41,13 @@ export const billingStateFor = (holder: Invoice | undefined): { isBilled: boolea
 
 // -- invoice content ---------------------------------------------------------
 
+/** One step that works for a person, an agent and an API caller alike. */
+const REVISE_STEP =
+  'To revise an invoice, choose Revise on its page, or set only status to "draft" (update_invoice, or PATCH /invoices/{id}).';
 const paidMessage = (invoice: Invoice) =>
   `Invoice ${invoice.invoiceNumber} is paid and locked. Create a new invoice for any correction.`;
 const sentMessage = (invoice: Invoice) =>
-  `Invoice ${invoice.invoiceNumber} has been sent and is locked. Revise it (set it back to draft) before editing, then send it again.`;
+  `Invoice ${invoice.invoiceNumber} has been sent and is locked. Revise it before editing, then send it again. ${REVISE_STEP}`;
 
 /** Fields that are not part of the billed document. */
 const UNLOCKED_FIELDS = new Set(["cloudLinkEnabled", "publicToken", "reminderLog", "overdueNotifiedAt"]);
@@ -193,7 +196,8 @@ export function allowedEntryPatch<P extends object>(
     throw new BillingRuleError(
       `This ${label} is on invoice ${holder.invoiceNumber} (${holder.status}), so its ${
         kind === "task" ? "time and project" : "amount and client"} are locked. ${
-        holder.status === "paid" ? "The invoice is paid and cannot be changed." : "Revise the invoice to change it."}`,
+        holder.status === "paid" ? "The invoice is paid and cannot be changed."
+          : `To correct it, revise the invoice, change this ${label}, then edit its line on the invoice too, because the line does not follow the ${label}. ${REVISE_STEP}`}`,
       409, { invoiceId: holder.id, status: holder.status });
   }
 

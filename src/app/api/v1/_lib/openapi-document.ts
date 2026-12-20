@@ -26,8 +26,8 @@ import { WORKSPACE_PATHS } from "./openapi-workspace";
  *   idempotency keys.
  * - Invoice lifecycle is drafts only: create starts as draft (initial
  *   status must be draft/omitted), status changes only via
- *   POST /invoices/{id}/send then POST /invoices/{id}/paid. PATCH never
- *   accepts status.
+ *   POST /invoices/{id}/send then POST /invoices/{id}/paid. PATCH
+ *   accepts only status "draft", which revises a sent invoice.
  * - Deleting a draft invoice unclaims its billed tasks/expenses.
  * - Deletion guards return 409 with per-relation counts in
  *   error.details when related records exist.
@@ -839,9 +839,10 @@ export const OPENAPI_V1 = {
       },
       patch: {
         tags: ["invoices"],
-        summary: "Patch a draft invoice (never status)",
+        summary: "Edit a draft invoice, or revise a sent one",
         description:
-          "status is not an accepted field — use /send and /paid. " +
+          "Sent invoices are locked (409): send only {\"status\":\"draft\"} to revise one, " +
+          "then edit and send again. Paid invoices never change. Use /send and /paid to move forward. " +
           "Accepts Idempotency-Key.",
         parameters: [
           { $ref: "#/components/parameters/Id" },

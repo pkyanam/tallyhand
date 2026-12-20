@@ -103,8 +103,11 @@ reconcile partial validation failures.
   \`invoice send\` / \`invoice paid\` (API: \`POST /invoices/{id}/send|/paid\`) —
   PATCH rejects other status changes, and \`send\` is refused (409) on paid invoices.
 - **Sent and paid invoices are locked** (409). To correct a sent one, revise it
-  first: \`invoice update <id> --patch '{"status":"draft"}'\`, then edit and send
-  again. Paid invoices never change.
+  first: \`update_invoice\` with only \`status: "draft"\`, or
+  \`invoice update <id> --patch '{"status":"draft"}'\`. Then edit and send again.
+  Paid invoices never change.
+- **An invoice line does not follow its time entry or expense.** After changing
+  an entry, replace the line too (\`update_invoice\` lineItems), then check the total.
 - Each time entry or expense can be on one invoice. Running timers are never
   billed, and billed flags change only through an invoice.
 - Deletes are guarded: clients/projects with children, billed tasks/expenses,

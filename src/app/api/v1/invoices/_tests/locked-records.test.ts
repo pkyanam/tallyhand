@@ -7,6 +7,8 @@ let db: string;
 beforeEach(() => { db = setupApiEnv(); });
 afterEach(() => teardownApiEnv(db));
 
+const REVISE_STEP = 'To revise an invoice, choose Revise on its page, or set only status to "draft" (update_invoice, or PATCH /invoices/{id}).';
+
 describe("invoice locks (M3)", () => {
   it("refuses to rewrite a paid invoice and leaves it untouched", async () => {
     const { clientId } = await seed();
@@ -34,7 +36,7 @@ describe("invoice locks (M3)", () => {
     const refused = await api.patchInvoice(inv.id, edit);
     expect(refused.status).toBe(409);
     expect(refused.error?.message).toBe(
-      `Invoice ${inv.invoiceNumber} has been sent and is locked. Revise it (set it back to draft) before editing, then send it again.`);
+      `Invoice ${inv.invoiceNumber} has been sent and is locked. Revise it before editing, then send it again. ${REVISE_STEP}`);
     // Revising and editing in one request would hide the step.
     expect((await api.patchInvoice(inv.id, { status: "draft", ...edit })).status).toBe(409);
     expect((await api.getInvoice(inv.id)).data).toMatchObject({ status: "sent", total: 100 });
@@ -141,7 +143,7 @@ describe("billed entries (M4)", () => {
     for (const patch of [{ endAt: T0 + 3 * HOUR }, { durationMinutes: 5 }, { startAt: T0 - HOUR }, { projectId: (await seed()).projectId }]) {
       const r = await api.patchTask(task.id, patch);
       expect(r.status, JSON.stringify(patch)).toBe(409);
-      expect(r.error?.message).toBe(`This time entry is on invoice ${inv.invoiceNumber} (sent), so its time and project are locked. Revise the invoice to change it.`);
+      expect(r.error?.message).toBe(`This time entry is on invoice ${inv.invoiceNumber} (sent), so its time and project are locked. To correct it, revise the invoice, change this time entry, then edit its line on the invoice too, because the line does not follow the time entry. ${REVISE_STEP}`);
     }
     // The web form resends every field; unchanged values are not an edit.
     const same = (await api.getTask(task.id)).data;

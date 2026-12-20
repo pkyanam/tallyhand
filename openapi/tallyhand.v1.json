@@ -5305,8 +5305,8 @@
         "tags": [
           "invoices"
         ],
-        "summary": "Patch a draft invoice (never status)",
-        "description": "status is not an accepted field — use /send and /paid. Accepts Idempotency-Key.",
+        "summary": "Edit a draft invoice, or revise a sent one",
+        "description": "Sent invoices are locked (409): send only {\"status\":\"draft\"} to revise one, then edit and send again. Paid invoices never change. Use /send and /paid to move forward. Accepts Idempotency-Key.",
         "parameters": [
           {
             "$ref": "#/components/parameters/Id"

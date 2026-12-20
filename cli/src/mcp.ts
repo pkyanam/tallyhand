@@ -769,9 +769,10 @@ export function createMcpServer(api: Api, options: McpAuthOptions = {}, observeC
 
   tool(
     "update_invoice",
-    "Edit invoice fields; may overwrite content. cloudLinkEnabled controls public links; returns shareUrl/pdfUrl. No status changes or money transfers.",
+    "Edit a draft; may overwrite content. status=draft alone revises a sent invoice. cloudLinkEnabled controls public links; returns shareUrl/pdfUrl.",
     {
       id: z.string().describe("Invoice id."),
+      status: z.enum(["draft"]).optional(),
       notes: z.string().optional(),
       dueDate: dateArg("New due date."),
       invoiceNumber: z.string().optional(),
@@ -783,7 +784,7 @@ export function createMcpServer(api: Api, options: McpAuthOptions = {}, observeC
       cloudLinkEnabled: z.boolean().optional(),
       lineItems: z.array(z.object({
         id: z.string().optional(), description: z.string(), quantity: z.number().nonnegative(), rate: z.number().nonnegative(),
-        sourceType: z.enum(["task", "expense", "manual"]).optional(), sourceId: z.string().optional(),
+        sourceType: z.enum(["task", "expense", "manual"]).optional(), sourceId: z.string().optional(), markupPercent: z.number().optional(),
         taxRate: z.number().min(0).max(100).optional(), taxLabel: z.string().optional(),
       })).optional().describe("Replace all lines; retain sourceType/sourceId for tracked work."),
     },
