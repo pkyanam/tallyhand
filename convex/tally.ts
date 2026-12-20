@@ -54,11 +54,26 @@ function needUser(userId: string): string {
   return userId;
 }
 
+/** Every table `docById` serves has this index; naming its fields lets both be used. */
+type RecordsById = {
+  [table: string]: {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    document: any;
+    fieldPaths: string;
+    indexes: { by_user_id: ["userId", "id", "_creationTime"] };
+    searchIndexes: Record<never, never>;
+    vectorIndexes: Record<never, never>;
+  };
+};
+
+/**
+ * One record by its own id. Both fields go in the index range: a `.filter()`
+ * would read, and be charged for, everything the owner has.
+ */
 async function docById(ctx: ReadCtx, table: string, userId: string, id: string) {
-  return await ctx.db
+  return await (ctx.db as GenericDatabaseReader<RecordsById>)
     .query(table)
-    .withIndex("by_user_id", (q) => q.eq("userId", userId))
-    .filter((q) => q.eq(q.field("id"), id))
+    .withIndex("by_user_id", (q) => q.eq("userId", userId).eq("id", id))
     .unique();
 }
 
@@ -249,8 +264,7 @@ export const projectsListByClient = queryGeneric({
     const userId = needUser(args.userId);
     return ctx.db
       .query("projects")
-      .withIndex("by_user_client", (q) => q.eq("userId", userId))
-      .filter((q) => q.eq(q.field("clientId"), args.clientId))
+      .withIndex("by_user_client", (q) => q.eq("userId", userId).eq("clientId", args.clientId))
       .collect();
   },
 });
@@ -329,8 +343,7 @@ export const tasksListByProject = queryGeneric({
     const userId = needUser(args.userId);
     return ctx.db
       .query("tasks")
-      .withIndex("by_user_project", (q) => q.eq("userId", userId))
-      .filter((q) => q.eq(q.field("projectId"), args.projectId))
+      .withIndex("by_user_project", (q) => q.eq("userId", userId).eq("projectId", args.projectId))
       .collect();
   },
 });
@@ -517,8 +530,7 @@ export const invoicesGetByPublicToken = queryGeneric({
     const userId = needUser(args.userId);
     return await ctx.db
       .query("invoices")
-      .withIndex("by_user_publicToken", (q) => q.eq("userId", userId))
-      .filter((q) => q.eq(q.field("publicToken"), args.token))
+      .withIndex("by_user_publicToken", (q) => q.eq("userId", userId).eq("publicToken", args.token))
       .unique();
   },
 });
@@ -741,8 +753,7 @@ export const recurringListByClient = queryGeneric({
     const userId = needUser(args.userId);
     const docs = await ctx.db
       .query("recurringSchedules")
-      .withIndex("by_user_client", (q) => q.eq("userId", userId))
-      .filter((q) => q.eq(q.field("clientId"), args.clientId))
+      .withIndex("by_user_client", (q) => q.eq("userId", userId).eq("clientId", args.clientId))
       .collect();
     return docs.sort((a, b) => a.nextRunAt - b.nextRunAt);
   },
@@ -842,8 +853,7 @@ export const retainersListByClient = queryGeneric({
     const userId = needUser(args.userId);
     const docs = await ctx.db
       .query("retainers")
-      .withIndex("by_user_client", (q) => q.eq("userId", userId))
-      .filter((q) => q.eq(q.field("clientId"), args.clientId))
+      .withIndex("by_user_client", (q) => q.eq("userId", userId).eq("clientId", args.clientId))
       .collect();
     return docs.sort((a, b) => b.startDate - a.startDate);
   },
@@ -1032,9 +1042,10 @@ export const shareGetById = serverQuery({
 export const shareRevoke = mutationGeneric({
   args: { userId: v.string(), id: v.string() },
   handler: async (ctx, args) => {
-    const doc = await ctx.db.query("shareLinks")
-      .withIndex("by_user", (q) => q.eq("userId", needUser(args.userId)))
-      .filter((q) => q.eq(q.field("id"), args.id)).unique();
+    const userId = needUser(args.userId);
+    // This index is not scoped by owner, so check the owner here.
+    const doc = (await ctx.db.query("shareLinks").withIndex("by_link_id", (q) => q.eq("id", args.id)).collect())
+      .find((link) => link.userId === userId);
     if (!doc) throw new Error(`shareLinks/${args.id} not found`);
     await ctx.db.patch(doc._id, { revokedAt: Date.now(), updatedAt: Date.now() });
     return { revoked: true };
@@ -1057,8 +1068,7 @@ export const approvalRecord = mutationGeneric({
     // one-approval-per-(link, week) rule race-safe.
     const existing = await ctx.db
       .query("timesheetApprovals")
-      .withIndex("by_user_link", (q) => q.eq("userId", userId))
-      .filter((q) => q.eq(q.field("shareLinkId"), args.shareLinkId))
+      .withIndex("by_user_link", (q) => q.eq("userId", userId).eq("shareLinkId", args.shareLinkId))
       .filter((q) => q.eq(q.field("weekStartMs"), args.weekStartMs))
       .first();
     if (existing) return existing;
@@ -1083,8 +1093,7 @@ export const approvalsListByLink = queryGeneric({
     const userId = needUser(args.userId);
     return ctx.db
       .query("timesheetApprovals")
-      .withIndex("by_user_link", (q) => q.eq("userId", userId))
-      .filter((q) => q.eq(q.field("shareLinkId"), args.shareLinkId))
+      .withIndex("by_user_link", (q) => q.eq("userId", userId).eq("shareLinkId", args.shareLinkId))
       .collect();
   },
 });
@@ -1155,8 +1164,7 @@ export const apiTokensRevoke = mutationGeneric({
     const userId = needUser(args.userId);
     const doc = await ctx.db
       .query("apiTokens")
-      .withIndex("by_user", (q) => q.eq("userId", userId))
-      .filter((q) => q.eq(q.field("id"), args.id))
+      .withIndex("by_user_id", (q) => q.eq("userId", userId).eq("id", args.id))
       .unique();
     if (!doc) return { revoked: false };
     await ctx.db.delete(doc._id);
