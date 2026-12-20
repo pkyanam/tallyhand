@@ -245,8 +245,9 @@ export function DunningCard({ settings }: { settings: Settings }) {
             A fee falls due once the due date and all grace days are over. It is
             added to the sent invoice as a line. Each run charges at most the
             current period&apos;s fee, and repeating a run adds nothing. A month with
-            no run is not charged later. Invoices with a payment or an open
-            checkout are left alone.
+            no run is not charged later. Invoices with a payment, an open
+            checkout or nothing owed are left alone. Flat amounts and the maximum
+            stay in the currency you turn fees on in.
           </p>
         </div>
 

@@ -191,7 +191,9 @@ in Tallyhand runs it on a timer: you, your agent or your own scheduler do.
 **To charge late fees, turn them on in Settings**, or send
 `PATCH /settings {"dunning":{"lateFee":{"enabled":true}}}`. Terms saved before
 fees worked on the hosted service stay paused until you do this. Settings then
-show `lateFee.appliesFrom`.
+show `lateFee.appliesFrom` and `lateFee.currency`, which only the server sets.
+When you write settings back, send only the fields you change: sending
+`enabled: true` turns late fees on.
 
 - Only fees that fall due after `appliesFrom` are charged. It moves forward when
   you change the terms or turn reminders back on.
@@ -201,14 +203,17 @@ show `lateFee.appliesFrom`.
   days. A run charges only for the 30 days it runs in; a month without a run is
   not charged later, so schedule a run daily or weekly. Two fees are always at
   least 15 days apart, and at least 30 after you change the terms.
-- A percentage is taken of the invoice without earlier late fees.
-- `maxTotal` limits the fees on one invoice; `null` removes the limit.
+- A percentage is taken of the invoice total, including tax, without earlier late
+  fees.
+- `maxTotal` limits the fees on one invoice, counting any you later deleted from
+  it; `null` removes the limit.
 - Flat amounts and the limit are in the currency that was your default when you
   turned late fees on (`lateFee.currency`). Invoices in another currency get no
   fee under those terms. Changing your default currency does not change this; to
   move, turn late fees off, check the amounts and turn them on again. An invoice
   that names no currency gets no such fee unless your default currency is USD.
-- Invoices with a recorded payment or an open online checkout are left alone.
+- Invoices with a recorded payment or an open online checkout are left alone. An
+  abandoned checkout counts as open until Tallyhand learns that it expired.
 - A document whose type says credit note, credit memo, pro forma, estimate or
   quote gets no reminder and no fee. Types in other languages are not recognized.
 - An invoice with nothing owed gets no reminder and no fee. If only earlier late
