@@ -1,6 +1,6 @@
 import type { Client, Expense, Invoice, Project, Task } from "@/core/entities";
 import { heldEntries, isRunning } from "@/core/billable-work";
-import { addLocalDays } from "@/core/datetime";
+import { addLocalDays, calendarMoment } from "@/core/datetime";
 import { priceTask, sumMoney } from "@/core/pricing";
 import type { RateCard } from "@/core/rate-cards";
 
@@ -20,7 +20,7 @@ export function weekTotalMinutes(
 ): number {
   let mins = 0;
   for (const t of tasks) {
-    if (t.startAt >= weekStartMs) mins += t.durationMinutes;
+    if (calendarMoment(t.startAt, t.createdAt) >= weekStartMs) mins += t.durationMinutes;
   }
   return mins;
 }
@@ -91,7 +91,7 @@ export function tasksInWeekRange(
 ): Task[] {
   const weekEndMs = addLocalDays(weekStartMs, 7);
   return tasks.filter(
-    (t) => t.startAt >= weekStartMs && t.startAt < weekEndMs,
+    (t) => calendarMoment(t.startAt, t.createdAt) >= weekStartMs && calendarMoment(t.startAt, t.createdAt) < weekEndMs,
   );
 }
 
@@ -101,7 +101,7 @@ export function expensesInWeekRange(
 ): Expense[] {
   const weekEndMs = addLocalDays(weekStartMs, 7);
   return expenses.filter(
-    (e) => e.date >= weekStartMs && e.date < weekEndMs,
+    (e) => calendarMoment(e.date, e.createdAt) >= weekStartMs && calendarMoment(e.date, e.createdAt) < weekEndMs,
   );
 }
 

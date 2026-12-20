@@ -7,6 +7,7 @@
  * a half cent always rounds up instead of depending on binary floating point.
  */
 import type { Client, Expense, InvoiceLineItem, Project, Task } from "./entities";
+import { calendarMoment } from "./datetime";
 import { resolveRate, type RateCard } from "./rate-cards";
 
 /**
@@ -115,14 +116,14 @@ export function priceTotals(lines: { amount: number; taxRate?: number }[]): { su
 
 type RateProject = Pick<Project, "id" | "clientId" | "rateOverride">;
 type RateClient = Pick<Client, "id" | "defaultRate">;
-type PricedTask = Pick<Task, "id" | "name" | "startAt" | "durationMinutes"> & { tags?: string[] };
+type PricedTask = Pick<Task, "id" | "name" | "startAt" | "durationMinutes"> & { tags?: string[]; createdAt?: number };
 
 /**
  * The hourly rate for a time entry (precedence: see `rate-cards.ts`). Card
  * lines match the entry's tags in order, then its name.
  */
 export function hourlyRateFor(
-  task: Pick<PricedTask, "name" | "startAt" | "tags">,
+  task: Pick<PricedTask, "name" | "startAt" | "tags" | "createdAt">,
   project: RateProject | undefined,
   client: RateClient | undefined,
   rateCards: RateCard[] = [],
@@ -135,7 +136,7 @@ export function hourlyRateFor(
     lineLabels: [...(task.tags ?? []), task.name],
     projectRateOverride: project?.rateOverride,
     clientDefaultRate: client?.defaultRate,
-  }, task.startAt) ?? 0;
+  }, calendarMoment(task.startAt, task.createdAt)) ?? 0;
 }
 
 /** Price one time entry at its resolved rate. */

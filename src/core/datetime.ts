@@ -55,3 +55,28 @@ export function addLocalDays(ts: number, days: number): number {
   d.setDate(d.getDate() + days);
   return d.getTime();
 }
+
+const UTC_DAY_MS = 86_400_000;
+
+/**
+ * Entries created before this moment may be date-only and stored at 00:00 UTC.
+ * The time-model package must set it to its release time once new entries
+ * record their real day; entries created later are then taken literally.
+ */
+export const DATE_ONLY_AT_UTC_MIDNIGHT_UNTIL = Number.POSITIVE_INFINITY;
+
+/**
+ * The moment to use when deciding which day, week or rate an entry belongs to.
+ *
+ * Entries logged by date alone are stored at exactly 00:00 UTC of that date,
+ * which is the evening before anywhere west of Greenwich. Such a timestamp
+ * means "that date", so it is read at 10:30 UTC: still the same date from
+ * UTC-10:30 to UTC+13:29, whatever zone this code runs in. Every other
+ * timestamp is a real moment and is returned unchanged.
+ *
+ * Known limit until the cutoff is set: work that really started at exactly
+ * 00:00 UTC (7 PM or 8 PM in New York) looks the same, and counts as the next day.
+ */
+export function calendarMoment(ts: number, createdAt = 0, until: number = DATE_ONLY_AT_UTC_MIDNIGHT_UNTIL): number {
+  return ts % UTC_DAY_MS === 0 && createdAt < until ? ts + 10.5 * 3_600_000 : ts;
+}

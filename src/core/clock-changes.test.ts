@@ -43,7 +43,10 @@ describe.each(WEEKS)("%s, week of %j", (zone, [year, month, day], hours) => {
 
   it("puts every half hour of the week in exactly one day, the right one", inZone(() => {
     const tasks: Task[] = [];
-    for (let t = at(0, 0); t < at(7, 0); t += HOUR / 2) tasks.push(task(String(t), t));
+    for (let t = at(0, 0); t < at(7, 0); t += HOUR / 2) {
+      // Exactly 00:00 UTC means "this date" (see calendarMoment), so it is not a half hour of this zone.
+      if (t % (24 * HOUR) !== 0) tasks.push(task(String(t), t));
+    }
     const placed = weekDays(at(0, 0)).flatMap((start) => {
       const inDay = tasksForDay(tasks, start);
       for (const t of inDay) expect(new Date(t.startAt).getDate()).toBe(new Date(start).getDate());

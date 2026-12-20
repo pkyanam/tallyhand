@@ -1,13 +1,13 @@
 import type { Client, Project, Task } from "@/core/entities";
 import { isRunning } from "@/core/billable-work";
-import { addLocalDays } from "@/core/datetime";
+import { addLocalDays, calendarMoment } from "@/core/datetime";
 import { priceTask, sumMoney } from "@/core/pricing";
 import type { RateCard } from "@/core/rate-cards";
 
 export function tasksForDay(tasks: Task[], dayStartMs: number): Task[] {
   const dayEndMs = addLocalDays(dayStartMs, 1);
   return tasks
-    .filter((task) => task.startAt >= dayStartMs && task.startAt < dayEndMs)
+    .filter((task) => calendarMoment(task.startAt, task.createdAt) >= dayStartMs && calendarMoment(task.startAt, task.createdAt) < dayEndMs)
     .sort((a, b) => a.startAt - b.startAt);
 }
 
