@@ -1,4 +1,5 @@
 import type { Client, Project, Task } from "@/core/entities";
+import { isRunning } from "@/core/billable-work";
 
 export const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -40,7 +41,7 @@ export function summarizeWeekTasks(
 
       if (task.isBilled) {
         summary.billedMinutes += task.durationMinutes;
-      } else {
+      } else if (!isRunning(task)) {
         summary.unbilledMinutes += task.durationMinutes;
         summary.unbilledAmount += (task.durationMinutes / 60) * rate;
       }

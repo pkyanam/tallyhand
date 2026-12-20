@@ -313,6 +313,17 @@ describe("runDueRecurringSchedules", () => {
     expect(fake.state.invoices.size).toBe(0);
   });
 
+  it("never sweeps a timer that is still running", async () => {
+    const acme = seedClient(fake.state, "Acme", 100);
+    const live = seedTask(fake.state, seedProject(fake.state, acme, "Site"), 0);
+    fake.state.tasks.set(live.id, { ...live, endAt: 0 });
+    seedSchedule(fake.state, { clientId: acme.id, mode: "unbilled", nextRunAt: Date.UTC(2026, 0, 15) });
+    const { generated, skipped } = await runDueRecurringSchedules(Date.UTC(2026, 0, 16));
+    expect(generated).toHaveLength(0);
+    expect(skipped[0].reason).toBe("nothing unbilled to invoice");
+    expect(fake.state.tasks.get(live.id)!.isBilled).toBe(false);
+  });
+
   it("unbilled mode collects scoped work, claims it, and skips when empty", async () => {
     const acme = seedClient(fake.state, "Acme", 100);
     const other = seedClient(fake.state, "Other", 200);

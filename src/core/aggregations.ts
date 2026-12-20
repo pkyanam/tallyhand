@@ -1,4 +1,5 @@
 import type { Client, Expense, Project, Task } from "@/core/entities";
+import { isRunning } from "@/core/billable-work";
 
 /** Monday 00:00 local for the week containing `date`. */
 export function startOfWeekMonday(date: Date): number {
@@ -29,7 +30,7 @@ export type UnbilledClientRow = {
 
 /**
  * Sums unbilled task value by client using effective hourly rate
- * (project override, else client default).
+ * (project override, else client default). Running timers are not billable yet.
  */
 export function unbilledByClient(
   tasks: Task[],
@@ -41,7 +42,7 @@ export function unbilledByClient(
   const totals = new Map<string, { name: string; amount: number }>();
 
   for (const t of tasks) {
-    if (t.isBilled) continue;
+    if (t.isBilled || isRunning(t)) continue;
     const p = projectById.get(t.projectId);
     if (!p) continue;
     const c = clientById.get(p.clientId);
@@ -213,7 +214,7 @@ export function unbilledTaskIdsForClient(
     projects.filter((p) => p.clientId === clientId).map((p) => p.id),
   );
   return tasks
-    .filter((t) => !t.isBilled && projectIds.has(t.projectId))
+    .filter((t) => !t.isBilled && !isRunning(t) && projectIds.has(t.projectId))
     .map((t) => t.id);
 }
 

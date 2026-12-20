@@ -144,6 +144,18 @@ describe("Convex locks", () => {
     await refused(x.t.mutation(x.m.expensesRemove, { userId, id: "e" }), /on invoice N-two/);
   });
 
+  it("never bills a running timer, but always lets it stop", async () => {
+    const x = await setup(); await x.task("live", { endAt: 0, durationMinutes: 0 }); await x.task("a");
+    await refused(x.invoice("one", [line("live")]), /still running/);
+    await x.invoice("one", [line("a")]);
+    await refused(x.patchInvoice("one", { lineItems: [line("a"), line("live")], subtotal: 200, total: 200 }), /still running/);
+    await x.patchTask("a", { endAt: 0 });
+    await refused(x.send("one"), /still running/);
+    await x.patchTask("a", { endAt: 2 * HOUR });
+    await x.send("one");
+    expect(await x.getInvoice("one")).toMatchObject({ status: "sent" });
+  });
+
   it("keeps one owner's invoices out of another owner's checks", async () => {
     const base = convexTest(schema, modules);
     for (const owner of ["owner", "other"]) {

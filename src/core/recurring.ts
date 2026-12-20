@@ -174,7 +174,7 @@ export function retainerUsage(
     const project = projectsById.get(t.projectId);
     if (project?.clientId !== retainer.clientId) continue;
     if (t.startAt < retainer.startDate || t.startAt > end) continue;
-    if (t.endAt == null) continue;
+    if (!t.endAt) continue; // still running
     usedMinutes +=
       t.durationMinutes ?? Math.round((t.endAt - t.startAt) / 60000);
   }

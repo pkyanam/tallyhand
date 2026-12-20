@@ -36,13 +36,16 @@ export function heldEntries<I extends { id: string; status: string; lineItems: u
   return held;
 }
 
-interface TaskLike { id: string; projectId: string; isBilled?: boolean }
+/** A timer that has not been stopped: no end yet, so nothing to bill. */
+export const isRunning = (task: { endAt?: number | null }): boolean => !task.endAt;
+
+interface TaskLike { id: string; projectId: string; endAt?: number | null; isBilled?: boolean }
 interface ExpenseLike { id: string; projectId?: string; clientId?: string; isBilled?: boolean }
 interface ProjectLike { id: string; clientId: string }
 
 /**
- * Work that is ready to bill: not billed and not on any invoice, drafts
- * included. An expense belongs to its own client, else its project's client.
+ * Work that is ready to bill: finished, not billed and not on any invoice,
+ * drafts included. An expense belongs to its own client, else its project's client.
  */
 export function selectBillableWork<T extends TaskLike, E extends ExpenseLike>(
   work: { tasks: T[]; expenses: E[]; projects: ProjectLike[]; invoices: Parameters<typeof heldEntries>[0] },
@@ -53,7 +56,7 @@ export function selectBillableWork<T extends TaskLike, E extends ExpenseLike>(
   const inScope = (clientId: string | undefined, projectId: string | undefined) =>
     (!scope.clientId || clientId === scope.clientId) && (!scope.projectId || projectId === scope.projectId);
   return {
-    tasks: work.tasks.filter((t) => !t.isBilled && !held.has(`task:${t.id}`)
+    tasks: work.tasks.filter((t) => !isRunning(t) && !t.isBilled && !held.has(`task:${t.id}`)
       && clientOf.has(t.projectId) && inScope(clientOf.get(t.projectId), t.projectId)),
     expenses: work.expenses.filter((e) => !e.isBilled && !held.has(`expense:${e.id}`)
       && inScope(e.clientId ?? (e.projectId ? clientOf.get(e.projectId) : undefined), e.projectId)),

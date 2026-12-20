@@ -12,7 +12,7 @@
  * Refusals throw BillingRuleError with a message safe to show a user.
  */
 import type { Expense, Invoice, InvoiceLineItem, Task } from "./entities";
-import { heldEntries, refKey, sourceRefs, type EntryKind, type SourceRef } from "./billable-work";
+import { heldEntries, isRunning, refKey, sourceRefs, type EntryKind, type SourceRef } from "./billable-work";
 import { invoiceFingerprint } from "./financial/snapshot";
 import { invoiceTotals } from "./invoice";
 
@@ -29,7 +29,7 @@ export class BillingRuleError extends Error {
   }
 }
 
-type Entry = Pick<Task | Expense, "id" | "isBilled" | "invoiceId">;
+type Entry = Pick<Task | Expense, "id" | "isBilled" | "invoiceId"> & { endAt?: number };
 
 const ENTRY_LABEL: Record<EntryKind, string> = { task: "time entry", expense: "expense" };
 const same = (a: unknown, b: unknown) =>
@@ -151,6 +151,9 @@ export function assertSourcesAvailable(
         409, { ...details, invoiceId: holder.id });
     }
     const entry = entries.get(key);
+    if (ref.kind === "task" && entry && isRunning(entry)) {
+      throw new BillingRuleError("This time entry is still running. Stop the timer before billing it.", 409, details);
+    }
     if (entry?.isBilled && (!invoiceId || entry.invoiceId !== invoiceId)) {
       throw new BillingRuleError(`This ${label} is already marked as billed.`, 409, details);
     }
@@ -185,7 +188,7 @@ export function allowedEntryPatch<P extends object>(
   const changes = (key: string) => key in next && next[key] !== undefined && !same(next[key], current[key]);
 
   // A timer still running is never locked: it must always be possible to stop it.
-  const running = kind === "task" && existing !== undefined && !current.endAt;
+  const running = kind === "task" && existing !== undefined && isRunning(existing);
   if (holder && holder.status !== "draft" && !running && LOCKED_ENTRY_FIELDS[kind].some(changes)) {
     throw new BillingRuleError(
       `This ${label} is on invoice ${holder.invoiceNumber} (${holder.status}), so its ${
