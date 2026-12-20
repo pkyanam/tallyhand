@@ -22,7 +22,7 @@ import {
   computeLineAmount,
 } from "./billing.js";
 import { findOpenTimers, type Api } from "./commands.js";
-import { registerWorkspaceFeatures } from "./mcp-features.js";
+import { registerWorkspaceFeatures, warningsFirst } from "./mcp-features.js";
 import { toolAuthPolicy, toolAuthError, type McpAuthOptions } from "./mcp-auth.js";
 import { mcpSettingsPatchSchema as settingsPatchSchema, withMcpPrivacy } from "./mcp-privacy.js";
 import { registerExtendedTools } from "./mcp-extensions.js";
@@ -35,7 +35,7 @@ export const MCP_VERSION = RELEASE_VERSION;
 
 const ok = (data: unknown): CallToolResult => ({
   structuredContent: { data: JSON.parse(JSON.stringify(data ?? null)) },
-  content: [{ type: "text" as const, text: JSON.stringify(data) }],
+  content: [...warningsFirst(data), { type: "text" as const, text: JSON.stringify(data) }],
 });
 
 const safe =
@@ -911,7 +911,7 @@ export function createMcpServer(api: Api, options: McpAuthOptions = {}, observeC
 
   tool(
     "update_settings",
-    "Patch server settings, e.g. { invoice: { paymentTermsDays: 30 } } or { business: { name: 'Acme Consulting' } }. Nested objects merge key-wise.",
+    "Patch settings, e.g. { invoice: { paymentTermsDays: 30 } }. Nested objects merge. To turn late fees on, change their terms, or turn reminders on while they are on, send revision from get_settings.",
     {
       patch: settingsPatchSchema.describe("Writable settings only. Nested fields merge. Validation is atomic."),
       dryRun: z.boolean().optional().describe("Validate without saving changes"),

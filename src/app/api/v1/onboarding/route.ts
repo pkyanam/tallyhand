@@ -26,11 +26,11 @@ async function POSTHandler(req: Request) {
   const problem = await settingsChangeProblem(current, parsed.data.settings);
   if (problem) return problem.status === 409 ? json({ error: { code: "conflict", message: problem.message } }, 409) : badRequest(`${problem.message} Nothing was changed.`);
   const warnings = lateFeeWarnings(current, parsed.data.settings);
-  if (parsed.data.dryRun || isDryRun(req)) return ok({ dryRun: true, valid: true, patch: parsed.data.settings, warnings });
+  if (parsed.data.dryRun || isDryRun(req)) return ok({ warnings, dryRun: true, valid: true, patch: parsed.data.settings });
   return withIdempotency(req, async () => {
     try {
       const settings = await getServerProvider().updateSettings(parsed.data.settings);
-      return ok({ ...onboardingReadiness(settings, parsed.data.intent), settings: { ...settings, revision: await settingsRevision(settings) }, ...(warnings.length > 0 ? { warnings } : {}) });
+      return ok({ ...(warnings.length > 0 ? { warnings } : {}), ...onboardingReadiness(settings, parsed.data.intent), settings: { ...settings, revision: await settingsRevision(settings) } });
     } catch (error) {
       const status = (error as { status?: number }).status;
       if (status === 409) return json({ error: { code: "conflict", message: "These settings changed while this was being saved. Nothing was saved. Read them again and send the change with the new revision." } }, 409);

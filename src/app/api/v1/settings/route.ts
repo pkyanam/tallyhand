@@ -42,7 +42,7 @@ async function PATCHHandler(req: Request) {
   const problem = await settingsChangeProblem(current, parsed.data);
   if (problem) return refused(problem);
   const warnings = lateFeeWarnings(current, parsed.data);
-  if (isDryRun(req)) return ok({ dryRun: true, valid: true, patch: parsed.data, warnings });
+  if (isDryRun(req)) return ok({ warnings, dryRun: true, valid: true, patch: parsed.data });
   return withIdempotency(req, async () => {
     let settings: Settings;
     try { settings = await getServerProvider().updateSettings(parsed.data); }
@@ -51,8 +51,9 @@ async function PATCHHandler(req: Request) {
       if ((error as { status?: number }).status === 409) return refused({ status: 409, message: "These settings changed while this was being saved. Nothing was saved. Read them again and send the change with the new revision." });
       throw error;
     }
-    // What the save did, and anything it did not do that the caller may expect.
-    return ok({ ...settings, revision: await settingsRevision(settings), ...(warnings.length > 0 ? { warnings } : {}) });
+    // Anything the save did not do that the caller may expect comes first, before
+    // settings that can hold a large logo, so a reader that cuts the reply short still sees it.
+    return ok({ ...(warnings.length > 0 ? { warnings } : {}), ...settings, revision: await settingsRevision(settings) });
   });
 }
 

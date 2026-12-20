@@ -9,9 +9,15 @@ import { toolError } from "./tool-errors.js";
 import { CLI_MCP_PARITY, LOCAL_ONLY_COMMANDS } from "./mcp-parity.js";
 import { buildExport, type Api } from "./commands.js";
 
+/** A save's warnings as text of their own, ahead of data a host may cut short. */
+export const warningsFirst = (data: unknown) => {
+  const warnings = (data as { warnings?: unknown } | null)?.warnings;
+  return Array.isArray(warnings) ? warnings.filter((w): w is string => typeof w === "string").map((w) => ({ type: "text" as const, text: `Warning: ${w}` })) : [];
+};
+
 const result = (data: unknown): CallToolResult => ({
   structuredContent: { data: JSON.parse(JSON.stringify(data ?? null)) },
-  content: [{ type: "text", text: JSON.stringify(data ?? null) }],
+  content: [...warningsFirst(data), { type: "text", text: JSON.stringify(data ?? null) }],
 });
 
 /** Report a refusal with its code and details; a bare throw would lose them. */

@@ -426,14 +426,23 @@ describe.each(["convex", "sqlite"] as const)("overdue runs on %s", (kind) => {
       const said = /paused.*enabled: false, then enabled: true/i;
       const rest = await w.call2settings({ dunning: { lateFee: { enabled: true } } });
       expect(rest).toMatchObject({ status: 200, data: { warnings: [expect.stringMatching(said)] } });
+      // First in the reply, before the settings and their logo, so a reader that cuts a long reply short still sees it.
+      expect(Object.keys(rest.data!)[0]).toBe("warnings");
       vi.stubEnv("APP_BASE_URL", "http://localhost"); // the in-process dispatcher accepts only the app's own address
       const server = createMcpServer(new TallyhandClient({ baseUrl: "http://localhost", token: TEST_TOKEN, fetcher: dispatchWorkspaceApi }));
       const client = new Client({ name: "t", version: "0" });
       const [a, b] = InMemoryTransport.createLinkedPair();
       await Promise.all([server.connect(a), client.connect(b)]);
-      const tool = async (name: string, args: Record<string, unknown>) => JSON.stringify(((await client.callTool({ name, arguments: args })) as { content: Array<{ text: string }> }).content);
-      expect(await tool("update_settings", { patch: { dunning: { lateFee: { enabled: true } } } })).toMatch(said);
-      expect(await tool("setup_workspace", { settings: { dunning: { lateFee: { enabled: true } } }, dryRun: false })).toMatch(said);
+      const tool = async (name: string, args: Record<string, unknown>) => ((await client.callTool({ name, arguments: args })) as { content: Array<{ text: string }> }).content;
+      // The warning is the first thing a tool result says, on its own, before the data.
+      for (const content of [await tool("update_settings", { patch: { dunning: { lateFee: { enabled: true } } } }),
+        await tool("setup_workspace", { settings: { dunning: { lateFee: { enabled: true } } }, dryRun: false })]) {
+        expect(content[0].text).toMatch(new RegExp(`^Warning: .*${said.source}`, "i"));
+        expect(content.at(-1)!.text).toMatch(/^\{/);
+      }
+      // And agents learn about revisions from the tool, not only from a refusal.
+      const { tools } = await client.listTools();
+      expect(JSON.stringify(tools.find((t) => t.name === "update_settings"))).toMatch(/revision.*get_settings|get_settings.*revision/);
       expect((await w.run()).lateFeeStatus).toBe("paused");
     });
 

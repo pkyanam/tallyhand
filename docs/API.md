@@ -201,7 +201,8 @@ worked here), sending `enabled: true` again starts nothing, and the reply says s
 in `warnings`: send `enabled: false`, then `enabled: true` with the new revision.
 Settings then show `lateFee.appliesFrom`, which only the server sets. Add
 `?dry_run=true` to see, in `warnings`, what a change would charge before you
-save it.
+save it. `warnings` is the first field of a reply that has any; the MCP tools
+also give each warning as its own text, before the data.
 
 - Only fees that fall due after `appliesFrom` are charged. It moves forward when
   you change the terms or turn reminders back on.
