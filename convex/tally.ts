@@ -11,6 +11,7 @@
  * undefined values before calling (see `convex-provider.ts`).
  */
 import {
+  type DataModelFromSchemaDefinition,
   type GenericDatabaseReader,
   type GenericDatabaseWriter,
 } from "convex/server";
@@ -20,6 +21,8 @@ import { DEFAULT_SETTINGS } from "../src/core/entities";
 import { taskPatchSchema } from "../src/server/validation";
 import { mergeSettings, normalizeSettings } from "../src/core/settings";
 import type { Invoice } from "../src/core/entities";
+import { settlePlan, type OnlinePayment } from "../src/core/dunning";
+import type schema from "./schema";
 import {
   allowedEntryPatch, allowedInvoicePatch, assertDeletable, assertEntryRemovable, assertNumberFree,
   assertSourcesAvailable, assertTotalsMatch, billingStateFor, BillingRuleError, entryPatchNeedsHolder,
@@ -64,6 +67,8 @@ type RecordsById = {
     vectorIndexes: Record<never, never>;
   };
 };
+
+type FinancialTables = Pick<DataModelFromSchemaDefinition<typeof schema>, "financialRecords">;
 
 /**
  * One record by its own id. Both fields go in the index range: a `.filter()`
@@ -655,6 +660,48 @@ export const invoicesUpdate = mutationGeneric({
       await claimEntries(ctx, userId, added, current);
     }
     return { updated: true };
+  },
+});
+
+/** Online payments for an invoice, from the records the payment mutations write. */
+async function onlinePayment(ctx: ReadCtx, userId: string, invoiceId: string): Promise<OnlinePayment> {
+  // Reading these index ranges is what makes this safe: Convex retries a run if
+  // a payment or checkout for this invoice is recorded at the same moment.
+  const records = (kind: string) => (ctx.db as GenericDatabaseReader<FinancialTables>).query("financialRecords")
+    .withIndex("by_invoice_kind", (q) => q.eq("userId", userId).eq("workspaceId", userId).eq("invoiceId", invoiceId).eq("kind", kind));
+  if ((await records("payment").first()) || (await records("manual").first())) return "recorded";
+  const attempts = await records("attempt").order("desc").take(200);
+  return attempts.length === 200 || attempts.some((a) => a.state !== "failed") ? "in_progress" : "none";
+}
+
+const overdueArgs = { userId: v.string(), id: v.string(), now: v.number(), firstRunAt: v.number() };
+
+async function settleOverdue(ctx: ReadCtx, args: { userId: string; id: string; now: number; firstRunAt: number }) {
+  const userId = needUser(args.userId);
+  const doc = await docById(ctx, "invoices", userId, args.id);
+  if (!doc) return null;
+  const stored = await ctx.db.query("settings").withIndex("by_user", (q) => q.eq("userId", userId)).unique();
+  const { plan, patch } = settlePlan(doc as Invoice, normalize(stored?.data), {
+    now: args.now, firstRunAt: args.firstRunAt, payment: await onlinePayment(ctx, userId, args.id) });
+  return { doc, plan, patch };
+}
+
+/** What a reminder run would do to one invoice. Changes nothing. */
+export const overduePreview = queryGeneric({
+  args: overdueArgs,
+  handler: async (ctx, args) => {
+    const result = await settleOverdue(ctx, args);
+    return result && { plan: result.plan, invoice: { ...result.doc, ...result.patch }, changes: Object.keys(result.patch).length > 0 };
+  },
+});
+
+/** Plan again inside the transaction and store it. The only writer of reminder history and late fees. */
+export const overdueSettle = mutationGeneric({
+  args: overdueArgs,
+  handler: async (ctx, args) => {
+    const result = await settleOverdue(ctx, args);
+    if (result && Object.keys(result.patch).length > 0) await ctx.db.patch(result.doc._id, result.patch);
+    return result && { plan: result.plan, invoice: { ...result.doc, ...result.patch } };
   },
 });
 

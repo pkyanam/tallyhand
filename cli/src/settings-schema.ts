@@ -13,7 +13,7 @@ export const dunningSettingsSchema = z
         amount: z.number().nonnegative().optional(),
         graceDays: z.number().int().nonnegative().optional(),
         recurring: z.enum(["once", "monthly"]).optional(),
-        maxTotal: z.number().nonnegative().optional(),
+        maxTotal: z.number().nonnegative().nullable().optional(), // null = no cap
       })
       .strict()
       .optional(),

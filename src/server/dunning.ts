@@ -1,22 +1,24 @@
 /**
  * SERVER ONLY — never import from client components.
  *
- * Dunning engine: computes reminder + late-fee actions for overdue
- * invoices, persists reminder logs and fee applications, and emits the
- * `onInvoiceOverdue` plugin hook for newly-overdue invoices.
- *
- * Pure computation lives in @/core/dunning (computeDunningActions,
- * applyLateFeeToInvoice); this module wires it to storage and plugins.
+ * Reminder runs: record the reminders and late fees that are due, invoice by
+ * invoice, and report what was done and what was skipped. Nothing is sent to
+ * anyone. The rules live in @/core/dunning; storage applies them to each
+ * invoice in one transaction with its payments (`StorageProvider.settleOverdue`),
+ * so a run that stops half way can simply be repeated.
  */
 
 import {
-  applyLateFeeToInvoice,
-  computeDunningActions,
+  firstOverdueRun,
+  isOverdue,
+  planOverdue,
+  planReminders,
   type DunningReminder,
-  type LateFeeApplication,
+  type OverdueSkip,
+  type OverdueSkipReason,
 } from "@/core/dunning";
-import type { Invoice, Settings } from "@/core/entities";
-import type { StorageProvider } from "@/core/storage";
+import type { ID, Invoice, Settings } from "@/core/entities";
+import type { OverdueSettlement, StorageProvider } from "@/core/storage";
 import { pluginRegistry } from "@/plugins";
 
 export interface DunningRunOptions {
@@ -28,16 +30,51 @@ export interface DunningRunOptions {
   invoiceIds?: string[];
 }
 
+export interface DunningInvoiceResult {
+  invoiceId: ID;
+  invoiceNumber?: string;
+  /** Reminder schedule days recorded by this run (or that would be, in a preview). */
+  remindersRecorded: number[];
+  /** Late fee added by this run; 0 when none. */
+  lateFee: number;
+  /** The invoice total after the run. */
+  total?: number;
+  /** Everything that was due or asked for and left alone, with the reason. */
+  skipped: OverdueSkip[];
+}
+
 export interface DunningRunReport {
   dryRun: boolean;
   now: number;
   enabled: boolean;
+  /** "paused": late fees are on in Settings, under terms never confirmed since fees began to work. */
+  lateFeeStatus: "off" | "paused" | "on";
+  /** What the customer should know about this run as a whole. */
+  notice?: string;
   invoicesChecked: number;
+  /** Overdue invoices this run did something to. */
   overdueCount: number;
+  /** One entry per overdue invoice, and per invoice asked for by id. */
+  invoices: DunningInvoiceResult[];
   reminders: DunningReminder[];
-  lateFees: LateFeeApplication[];
+  lateFees: Array<{ invoiceId: ID; invoiceNumber: string; amount: number; description: string; total: number }>;
   newlyOverdue: Array<Pick<Invoice, "id" | "invoiceNumber" | "clientId">>;
 }
+
+const HISTORY_NOT_KEPT =
+  "This storage cannot keep reminder history, so nothing was recorded or charged, and the same reminders will be listed on every run. Late fees need SQLite or the hosted service.";
+
+/** For storage without `settleOverdue`: list the reminders that are due, and touch nothing. */
+function listOnly(invoice: Invoice, settings: Settings, now: number): OverdueSettlement {
+  const plan = planOverdue(invoice, { ...settings.dunning, lateFee: { ...settings.dunning.lateFee, enabled: false } },
+    { now, firstRunAt: 0, payment: "none", currency: settings.invoice.defaultCurrency });
+  return { invoice, plan: { ...plan, skipped: [...plan.skipped, { item: "invoice", reason: "history_not_kept", message: HISTORY_NOT_KEPT }] } };
+}
+
+const skippedInvoice = (invoiceId: ID, reason: OverdueSkipReason, message: string, invoice?: Invoice): DunningInvoiceResult => ({
+  invoiceId, ...(invoice ? { invoiceNumber: invoice.invoiceNumber, total: invoice.total } : {}),
+  remindersRecorded: [], lateFee: 0, skipped: [{ item: "invoice", reason, message }],
+});
 
 export async function runDunning(
   provider: StorageProvider,
@@ -45,86 +82,59 @@ export async function runDunning(
   opts: DunningRunOptions = {},
 ): Promise<DunningRunReport> {
   const now = opts.now ?? Date.now();
-  const config = settings.dunning;
+  const dryRun = opts.dryRun ?? false;
+  const { enabled, lateFee } = settings.dunning;
+  const lateFeeStatus = !lateFee.enabled ? "off" : lateFee.appliesFrom === undefined ? "paused" : "on";
   const report: DunningRunReport = {
-    dryRun: opts.dryRun ?? false,
-    now,
-    enabled: config.enabled,
-    invoicesChecked: 0,
-    overdueCount: 0,
-    reminders: [],
-    lateFees: [],
-    newlyOverdue: [],
+    dryRun, now, enabled, lateFeeStatus,
+    ...(!enabled ? { notice: "Reminders are turned off in Settings, so nothing was done." }
+      : lateFeeStatus === "paused" ? { notice: "Late fees are paused and none will be charged: your terms were saved before fees worked here. Check them and turn late fees on again in Settings." }
+      : {}),
+    invoicesChecked: 0, overdueCount: 0, invoices: [], reminders: [], lateFees: [], newlyOverdue: [],
   };
-  if (!config.enabled) return report;
+  if (!enabled) return report;
 
-  let invoices = (await provider.listInvoices()).filter(
-    (i) => i.status === "sent",
-  );
-  if (opts.invoiceIds && opts.invoiceIds.length > 0) {
-    const ids = new Set(opts.invoiceIds);
-    invoices = invoices.filter((i) => ids.has(i.id));
+  const all = await provider.listInvoices();
+  const byId = new Map(all.map((i) => [i.id, i]));
+  const sent = all.filter((i) => i.status === "sent");
+  const firstRunAt = firstOverdueRun(all) ?? now;
+  // Without ids a run looks at what is overdue; invoices asked for by id are always answered.
+  const ids = opts.invoiceIds ? Array.from(new Set(opts.invoiceIds)) : sent.filter((i) => isOverdue(i, now)).map((i) => i.id);
+  report.invoicesChecked = opts.invoiceIds ? ids.filter((id) => byId.get(id)?.status === "sent").length : sent.length;
+  const clients = new Map((await provider.listClients(true)).map((c) => [c.id, c.name]));
+
+  let worked = 0, failure: unknown;
+  for (const id of ids) {
+    const listed = byId.get(id);
+    let settled: OverdueSettlement | undefined;
+    try {
+      settled = listed && (provider.settleOverdue
+        ? await provider.settleOverdue(id, { now, firstRunAt, dryRun })
+        : listOnly(listed, settings, now));
+    } catch (error) {
+      // One bad record must not hide what already happened to the others.
+      failure ??= error;
+      report.invoices.push(skippedInvoice(id, "failed", "This invoice could not be processed. Run again: a repeat never charges or records twice.", listed));
+      continue;
+    }
+    worked++;
+    if (!settled) {
+      report.invoices.push(skippedInvoice(id, "not_found", "No invoice has this id."));
+      continue;
+    }
+    const { plan, invoice } = settled;
+    const { invoiceNumber } = invoice;
+    const reminders = planReminders(invoice, plan, settings, clients.get(invoice.clientId) ?? "there", now);
+    report.reminders.push(...reminders);
+    if (plan.lateFee) report.lateFees.push({ invoiceId: id, invoiceNumber, ...plan.lateFee, total: invoice.total });
+    if (plan.newlyOverdue) report.newlyOverdue.push({ id, invoiceNumber, clientId: invoice.clientId });
+    if (reminders.length > 0 || plan.lateFee || plan.newlyOverdue) report.overdueCount++;
+    report.invoices.push({ invoiceId: id, invoiceNumber, remindersRecorded: provider.settleOverdue ? plan.reminderDays : [], lateFee: plan.lateFee?.amount ?? 0,
+      total: invoice.total, skipped: plan.skipped });
+    // Already recorded, so it fires once. The registry logs a failing handler.
+    if (plan.newlyOverdue && !dryRun) await pluginRegistry.emit("onInvoiceOverdue", invoice);
   }
-  report.invoicesChecked = invoices.length;
-
-  const clients = await provider.listClients(true);
-  const clientsById = new Map(
-    clients.map((c) => [c.id, { id: c.id, name: c.name }]),
-  );
-
-  const actions = computeDunningActions(invoices, clientsById, config, now);
-  report.reminders = actions.reminders;
-  report.lateFees = actions.lateFees;
-  report.newlyOverdue = actions.newlyOverdue.map((i) => ({
-    id: i.id,
-    invoiceNumber: i.invoiceNumber,
-    clientId: i.clientId,
-  }));
-  report.overdueCount = new Set([
-    ...actions.reminders.map((r) => r.invoiceId),
-    ...actions.lateFees.map((f) => f.invoiceId),
-    ...actions.newlyOverdue.map((i) => i.id),
-  ]).size;
-
-  if (report.dryRun) return report;
-
-  // Persist reminder logs.
-  const byInvoice = new Map(invoices.map((i) => [i.id, i]));
-  for (const reminder of actions.reminders) {
-    const invoice = byInvoice.get(reminder.invoiceId);
-    if (!invoice) continue;
-    const log = [...(invoice.reminderLog ?? []), {
-      reminderDay: reminder.reminderDay,
-      sentAt: now,
-    }];
-    await provider.updateInvoice(reminder.invoiceId, { reminderLog: log });
-    byInvoice.set(reminder.invoiceId, { ...invoice, reminderLog: log });
-  }
-
-  // Persist late fees (re-read after reminder writes so logs aren't lost).
-  for (const fee of actions.lateFees) {
-    const current =
-      byInvoice.get(fee.invoiceId) ??
-      (await provider.getInvoice(fee.invoiceId));
-    if (!current) continue;
-    const updated = applyLateFeeToInvoice(current, fee, now);
-    await provider.updateInvoice(fee.invoiceId, {
-      lineItems: updated.lineItems,
-      subtotal: updated.subtotal,
-      total: updated.total,
-      lateFeeApplications: updated.lateFeeApplications,
-    });
-  }
-
-  // Emit the overdue hook for newly-overdue invoices, then persist a
-  // marker so repeated runs don't re-emit before the first reminder.
-  // (Failures are logged by the registry; one bad handler must not break
-  // the run.)
-  for (const invoice of actions.newlyOverdue) {
-    const fresh = (await provider.getInvoice(invoice.id)) ?? invoice;
-    await pluginRegistry.emit("onInvoiceOverdue", fresh);
-    await provider.updateInvoice(invoice.id, { overdueNotifiedAt: now });
-  }
-
+  // Nothing worked: fail loudly, so a scheduled job shows up as broken.
+  if (failure && worked === 0) throw failure;
   return report;
 }

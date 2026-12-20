@@ -1,0 +1,386 @@
+// @vitest-environment node
+/**
+ * What a reminder run may do to an invoice. The rule behind every case: a run
+ * never changes what a client owes in a way the customer did not ask for, and
+ * never asks for money that has already been paid.
+ */
+import { makeFunctionReference } from "convex/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DEFAULT_SETTINGS, type Invoice } from "@/core/entities";
+import { current, DAY, DUE, HOUR, openWorkspace, START, type RunBody, type Workspace } from "./overdue-fixture";
+
+vi.mock("@/server/provider", async (real) => ({ ...(await real<object>()), getServerProvider: () => current.provider }));
+
+const reasons = (report: RunBody, id: string) => report.invoices.find((i) => i.invoiceId === id)?.skipped.map((s) => s.reason) ?? [];
+/** The first fee falls due once the due day and the grace days are over everywhere: see firstLateFeeAt. */
+const feeDue = (graceDays: number) => DUE + 1.5 * DAY + graceDays * DAY;
+
+describe.each(["convex", "sqlite"] as const)("overdue runs on %s", (kind) => {
+  let w: Workspace;
+  beforeEach(async () => { w = await openWorkspace(kind); });
+  afterEach(() => w.close());
+  const total = async (id: string) => (await w.invoice(id)).total;
+
+  describe("payments", () => {
+    it("marks an invoice paid when a run touched it after checkout opened, and never charges it", async () => {
+      await w.settings({ dunning: { reminderDays: [7, 14] } });
+      const id = await w.sent(100);
+      w.at(DUE + HOUR); await w.run();
+      w.at(DUE + 7 * DAY - HOUR);
+      const checkout = await w.checkout(id);
+      w.at(DUE + 8 * DAY); await w.run();
+      await w.pay(checkout);
+      expect(await w.invoice(id)).toMatchObject({ status: "paid", total: 100 });
+      await w.fees();
+      w.at(DUE + 45 * DAY);
+      expect((await w.run()).lateFees).toEqual([]);
+      expect(await w.invoice(id)).toMatchObject({ status: "paid", total: 100 });
+    });
+
+    it("lets a client pay an invoice that already has reminders on it", async () => {
+      const id = await w.sent(100);
+      w.at(DUE + HOUR); await w.run();
+      w.at(DUE + 8 * DAY); await w.run();
+      expect((await w.invoice(id)).reminderLog).toHaveLength(1);
+      await w.pay(await w.checkout(id));
+      expect((await w.invoice(id)).status).toBe("paid");
+    });
+
+    it("collects the fee too when checkout opens after it was added", async () => {
+      await w.fees();
+      const id = await w.sent(100);
+      w.at(feeDue(5)); await w.run();
+      const checkout = await w.checkout(id);
+      expect(checkout.invoice.money.minorUnits).toBe(12500);
+      await w.pay(checkout);
+      expect(await w.invoice(id)).toMatchObject({ status: "paid", total: 125 });
+    });
+
+    it.each(["prepare", "checkout"] as const)("leaves an invoice alone while its client is paying (%s), and picks it up after the checkout expires", async (step) => {
+      await w.fees();
+      const id = await w.sent(100);
+      w.at(DUE + HOUR); await w.run();
+      w.at(feeDue(5) - HOUR);
+      const attempt = await w[step](id), before = await w.invoice(id);
+      w.at(feeDue(5) + 2 * DAY);
+      const report = await w.run();
+      expect(reasons(report, id)).toEqual(["payment_in_progress"]);
+      expect(await w.invoice(id)).toEqual(before);
+      if (step === "prepare") return;
+      await w.expire(attempt);
+      await w.run();
+      expect(await w.invoice(id)).toMatchObject({ total: 125, reminderLog: [{ reminderDay: 7 }] });
+    });
+
+    it("never charges an invoice with a recorded payment, even when it could not be marked paid", async () => {
+      await w.fees();
+      const id = await w.sent(100);
+      const checkout = await w.checkout(id);
+      await w.provider.updateInvoice(id, { status: "draft" }); // the customer revises it meanwhile
+      await w.pay(checkout);
+      await w.provider.markInvoiceSent(await w.invoice(id));
+      const before = await w.invoice(id);
+      expect(before.status).toBe("sent");
+      w.at(feeDue(5) + DAY);
+      expect(reasons(await w.run(), id)).toEqual(["payment_recorded"]);
+      expect(await w.invoice(id)).toEqual(before);
+    });
+
+    it("marks the invoice paid when the payment is confirmed after its checkout was given up and a reminder recorded", async () => {
+      const id = await w.sent(100);
+      w.at(DUE + HOUR); await w.run();
+      const checkout = await w.checkout(id);
+      await w.expire(checkout);
+      w.at(DUE + 8 * DAY); await w.run();
+      expect((await w.invoice(id)).reminderLog).toHaveLength(1);
+      await w.pay(checkout);
+      expect(await w.invoice(id)).toMatchObject({ status: "paid", total: 100 });
+    });
+
+    it("adds no further fee when such a late payment arrives after a fee was added", async () => {
+      await w.fees({ recurring: "monthly" });
+      const id = await w.sent(100), checkout = await w.checkout(id);
+      await w.expire(checkout);
+      w.at(feeDue(5)); await w.run();
+      await w.pay(checkout); // $100 of $125
+      w.at(feeDue(5) + 40 * DAY);
+      expect(reasons(await w.run(), id)).toEqual(["payment_recorded"]);
+      expect(await w.invoice(id)).toMatchObject({ status: "sent", total: 125 });
+    });
+
+    it("never charges an invoice with manual payment evidence", async () => {
+      await w.fees();
+      const id = await w.sent(100);
+      await w.store.recordManualEvidence({ workspace: { userId: "local", workspaceId: "local" }, invoiceId: id, money: { currency: "USD", minorUnits: 100 },
+        actor: { kind: "owner", id: "local" }, note: "synthetic", recordedAt: Date.now() } as Parameters<typeof w.store.recordManualEvidence>[0]);
+      w.at(feeDue(5) + DAY);
+      expect(reasons(await w.run(), id)).toEqual(["payment_recorded"]);
+      expect(await total(id)).toBe(100);
+    });
+
+    it("keeps fees and payments apart when a run, a checkout and a payment arrive together", async () => {
+      await w.fees();
+      const ids = [await w.sent(100), await w.sent(100), await w.sent(100)];
+      w.at(feeDue(5) - HOUR);
+      const open = await w.checkout(ids[0]);
+      w.at(feeDue(5) + HOUR);
+      await Promise.all([w.pay(open), w.run(), w.run(), w.checkout(ids[1]).catch(() => null)]);
+      await Promise.all([w.run(), w.checkout(ids[2]).catch(() => null)]);
+      expect(await w.invoice(ids[0])).toMatchObject({ status: "paid", total: 100 });
+      for (const id of ids.slice(1)) {
+        const invoice = await w.invoice(id);
+        expect([100, 125]).toContain(invoice.total);
+        expect(invoice.lateFeeApplications ?? []).toHaveLength(invoice.total === 125 ? 1 : 0);
+        // Whatever won, the client is asked for exactly what the invoice says.
+        await w.pay(await w.checkout(id));
+        expect(await w.invoice(id)).toMatchObject({ status: "paid", total: invoice.total });
+      }
+    });
+  });
+
+  describe("late fees", () => {
+    it("adds one monthly fee, not one per run, to an invoice that is long overdue", async () => {
+      await w.fees({ type: "percent", amount: 1.5, graceDays: 30, recurring: "monthly" });
+      const id = await w.sent(1000);
+      for (let hour = 0; hour < 4; hour++) { w.at(DUE + 130 * DAY + hour * HOUR); await w.run(); }
+      expect(await total(id)).toBe(1015);
+      w.at(DUE + 131 * DAY);
+      expect(reasons(await w.run(), id)).toEqual(["before_first_run", "before_first_run", "before_first_run", "month_missed", "already_charged"]);
+    });
+
+    it("charges a one-time fee once ever, also after the invoice is revised and sent again", async () => {
+      await w.fees();
+      const id = await w.sent(100);
+      w.at(feeDue(5)); await w.run();
+      expect(await total(id)).toBe(125);
+      await w.provider.updateInvoice(id, { status: "draft" });
+      await w.provider.markInvoiceSent(await w.invoice(id));
+      for (const days of [1, 40, 400]) { w.at(feeDue(5) + days * DAY); await w.run(); }
+      expect(await w.invoice(id)).toMatchObject({ total: 125, subtotal: 125, lateFeeApplications: [{ appliedAt: feeDue(5), amount: 25 }] });
+    });
+
+    it("charges a monthly fee once in each 30 days with a daily job, on the original amount", async () => {
+      await w.fees({ type: "percent", amount: 10, graceDays: 2, recurring: "monthly" });
+      const id = await w.sent(100);
+      for (let d = 0; d < 100; d++) { w.at(DUE + d * DAY + 9 * HOUR); await w.run(); }
+      const invoice = await w.invoice(id);
+      expect(invoice.lateFeeApplications?.map((f) => [Math.round((f.appliedAt - DUE) / DAY), f.amount])).toEqual([[4, 10], [34, 10], [64, 10], [94, 10]]);
+      expect(invoice.total).toBe(140);
+      expect(invoice.lineItems).toHaveLength(5);
+    });
+
+    it("changes nothing the second time, not even the workspace revision", async () => {
+      await w.fees({ recurring: "monthly" });
+      const id = await w.sent(100);
+      w.at(DUE + HOUR); await w.run();
+      w.at(feeDue(5) + 3 * DAY); await w.run();
+      const after = await w.invoice(id);
+      const revision = () => w.convex?.run((ctx) => ctx.db.query("workspaceRevisions").first());
+      const before = await revision();
+      const again = await w.run();
+      expect([again.reminders, again.lateFees, again.invoices[0].remindersRecorded, again.invoices[0].lateFee]).toEqual([[], [], [], 0]);
+      expect(await w.invoice(id)).toEqual(after);
+      expect(await revision()).toEqual(before);
+    });
+
+    it("waits until the due day and every grace day are over", async () => {
+      await w.fees({ graceDays: 0 });
+      const midnight = await w.sent(100), withTime = await w.sent(100, { dueDate: DUE + 5 * HOUR }); // midnight in New York
+      w.at(DUE + 1.5 * DAY - 1);
+      expect((await w.run()).lateFees.map((f) => f.invoiceId)).toEqual([withTime]);
+      w.at(DUE + 1.5 * DAY);
+      expect((await w.run()).lateFees.map((f) => f.invoiceId)).toEqual([midnight]);
+    });
+
+    it("stops exactly at the maximum total", async () => {
+      await w.fees({ amount: 20, recurring: "monthly", maxTotal: 50 });
+      const id = await w.sent(100);
+      for (let month = 0; month < 5; month++) { w.at(feeDue(5) + month * 30 * DAY); await w.run(); }
+      expect((await w.invoice(id)).lateFeeApplications?.map((f) => f.amount)).toEqual([20, 20, 10]);
+      expect(await total(id)).toBe(150);
+      w.at(feeDue(5) + 150 * DAY);
+      expect(reasons(await w.run(), id)).toContain("cap_reached");
+    });
+
+    it("applies changed terms only to fees that fall due afterwards, a month after the last one", async () => {
+      await w.fees({ graceDays: 30, recurring: "monthly" });
+      const id = await w.sent(100);
+      w.at(feeDue(30)); await w.run();
+      w.at(feeDue(30) + DAY);
+      await w.settings({ dunning: { lateFee: { graceDays: 5, amount: 40 } } });
+      for (let d = 1; d < 30; d++) { w.at(feeDue(30) + d * DAY); await w.run(); }
+      expect(await total(id)).toBe(125);
+      w.at(feeDue(30) + 35 * DAY); await w.run();
+      expect(await total(id)).toBe(165);
+    });
+
+    it("does not charge an invoice for days before it was last sent", async () => {
+      await w.fees();
+      w.at(DUE + 60 * DAY);
+      const id = await w.sent(100); // forgotten, then sent two months late
+      w.at(DUE + 61 * DAY);
+      expect(reasons(await w.run(), id)).toContain("before_last_change");
+      expect(await total(id)).toBe(100);
+    });
+
+    it("skips an amount of money on an invoice in another currency, and still charges a percentage", async () => {
+      await w.fees();
+      const id = await w.sent(100, { currency: "EUR" });
+      w.at(feeDue(5));
+      expect(reasons(await w.run(), id)).toEqual(expect.arrayContaining(["other_currency"]));
+      expect(await total(id)).toBe(100);
+      w.at(START);
+      await w.settings({ dunning: { lateFee: { type: "percent", amount: 3 } } });
+      w.at(feeDue(5)); await w.run();
+      expect(await total(id)).toBe(103);
+    });
+  });
+
+  describe("the first runs after this ships", () => {
+    it("charges nothing under terms saved before fees worked, until the customer turns them on again", async () => {
+      // As stored by earlier versions: fees on, and nothing saying since when.
+      const old = { ...DEFAULT_SETTINGS, dunning: { ...DEFAULT_SETTINGS.dunning, lateFee: { ...DEFAULT_SETTINGS.dunning.lateFee, enabled: true, graceDays: 5 } } };
+      if (w.convex) await w.convex.run(async (ctx) => {
+        const row = await ctx.db.query("settings").first();
+        if (row) await ctx.db.patch(row._id, { data: old }); else await ctx.db.insert("settings", { userId: "local", data: old });
+      });
+      else (w.provider as unknown as { db: { prepare(sql: string): { run(...a: unknown[]): void } } }).db
+        .prepare("INSERT OR REPLACE INTO settings (id, data) VALUES ('singleton', ?)").run(JSON.stringify(old));
+      const id = await w.sent(1000);
+      for (const days of [10, 11, 45, 80]) {
+        w.at(DUE + days * DAY);
+        const report = await w.run();
+        expect(report).toMatchObject({ lateFeeStatus: "paused", lateFees: [] });
+        expect(report.notice).toMatch(/turn late fees on again/);
+        expect(reasons(report, id)).toContain("terms_not_confirmed");
+      }
+      // Editing one term, or anything else, is not turning fees on.
+      await w.settings({ dunning: { lateFee: { amount: 2 }, escalatingTone: false } });
+      expect((await w.run()).lateFeeStatus).toBe("paused");
+      expect(await total(id)).toBe(1000);
+
+      await w.settings({ dunning: { lateFee: { enabled: true } } });
+      const first = await w.run();
+      expect(first).toMatchObject({ lateFeeStatus: "on", lateFees: [] });
+      expect(reasons(first, id)).toContain("before_terms");
+      w.at(DUE + 100 * DAY); await w.run(); await w.run();
+      expect(await total(id)).toBe(1020);
+    });
+
+    it("skips reminders that fell due before the first run, and records later ones", async () => {
+      const id = await w.sent(100);
+      w.at(DUE + 20 * DAY);
+      const first = await w.run();
+      expect(first.reminders).toEqual([]);
+      expect(first.invoices[0].skipped.map((s) => [s.item, s.reason, s.reminderDay])).toEqual([["reminder", "before_first_run", 7], ["reminder", "before_first_run", 14]]);
+      expect((await w.invoice(id)).reminderLog).toBeUndefined();
+      w.at(DUE + 31 * DAY);
+      expect((await w.run()).invoices[0].remindersRecorded).toEqual([30]);
+      expect((await w.invoice(id)).reminderLog).toEqual([{ reminderDay: 30, sentAt: DUE + 31 * DAY }]);
+      // A weekly job reaches a new invoice some days after its reminder fell due.
+      const later = await w.sent(100, { dueDate: DUE + 40 * DAY });
+      w.at(DUE + 50 * DAY);
+      expect((await w.run({ invoiceIds: [later] })).invoices[0].remindersRecorded).toEqual([7]);
+    });
+  });
+
+  describe("the report", () => {
+    it("previews exactly what the run then does, and changes nothing", async () => {
+      await w.fees();
+      const id = await w.sent(100), paying = await w.sent(100);
+      w.at(DUE + HOUR); await w.run();
+      await w.checkout(paying);
+      w.at(DUE + 8 * DAY);
+      const before = [await w.invoice(id), await w.invoice(paying)];
+      const preview = await w.preview();
+      expect([await w.invoice(id), await w.invoice(paying)]).toEqual(before);
+      const run = await w.run();
+      expect({ ...run, dryRun: true }).toEqual(preview);
+      expect(run.invoices).toEqual(expect.arrayContaining([
+        { invoiceId: id, invoiceNumber: "SYN-1", remindersRecorded: [7], lateFee: 25, total: 125, skipped: [] },
+        expect.objectContaining({ invoiceId: paying, remindersRecorded: [], lateFee: 0, total: 100 }),
+      ]));
+      // The reminder text asks for what is owed after the fee.
+      expect(run.reminders).toEqual([expect.objectContaining({ amountDue: 125, body: expect.stringContaining("$125.00") })]);
+      expect(await total(id)).toBe(125);
+    });
+
+    it("answers for every invoice asked for by id", async () => {
+      const id = await w.sent(100, { dueDate: DUE + 90 * DAY });
+      w.at(DUE);
+      const report = await w.run({ invoiceIds: [id, "inv_missing"] });
+      expect([reasons(report, id), reasons(report, "inv_missing")]).toEqual([["not_overdue"], ["not_found"]]);
+    });
+
+    it("refuses an empty list of invoices instead of running all of them", async () => {
+      const id = await w.sent(100);
+      w.at(DUE + 8 * DAY);
+      expect(await w.call({ invoiceIds: [] })).toMatchObject({ status: 400, error: { message: expect.stringContaining("leave it out") } });
+      expect((await w.invoice(id)).overdueNotifiedAt).toBeUndefined();
+    });
+
+    it("carries on past an invoice that fails, says so, and fails when nothing worked", async () => {
+      await w.fees();
+      const bad = await w.sent(100), good = await w.sent(100);
+      w.at(feeDue(5));
+      const settle = w.provider.settleOverdue!.bind(w.provider);
+      w.provider.settleOverdue = async (id, input) => { if (id === bad) throw new Error("synthetic"); return settle(id, input); };
+      const report = await w.run();
+      expect([reasons(report, bad), await total(bad), await total(good)]).toEqual([["failed"], 100, 125]);
+      await expect(w.run({ invoiceIds: [bad] })).rejects.toThrow("synthetic");
+    });
+  });
+
+  it("is the only way to change reminder history or add a fee to a sent invoice", async () => {
+    const id = await w.sent(100), invoice = await w.invoice(id);
+    const line = { id: "x", description: "Late fee", quantity: 1, rate: 25, amount: 25, sourceType: "manual" as const };
+    const patches: Partial<Invoice>[] = [
+      { reminderLog: [{ reminderDay: 7, sentAt: 1 }] }, { overdueNotifiedAt: 1 },
+      { lineItems: [...invoice.lineItems, line], subtotal: 125, total: 125, lateFeeApplications: [{ appliedAt: 1, amount: 25 }] },
+    ];
+    const { updateInvoiceWithinLock } = await import("@/core/billing-workflows");
+    for (const patch of patches) {
+      await expect(updateInvoiceWithinLock(w.provider, id, patch)).rejects.toThrow(/only by a reminder run/);
+      // On Convex the database refuses as well: this is what stops an older app version's run.
+      if (kind === "convex") await expect(w.provider.updateInvoice(id, patch)).rejects.toThrow();
+    }
+    expect(await w.invoice(id)).toEqual(invoice);
+  });
+});
+
+describe("overdue runs across versions on convex", () => {
+  let w: Workspace;
+  beforeEach(async () => { w = await openWorkspace("convex"); });
+  afterEach(() => w.close());
+
+  it("lets the app version before this one collect on an invoice that has history and a fee", async () => {
+    await w.fees();
+    const id = await w.sent(100);
+    w.at(DUE + HOUR); await w.run();
+    w.at(DUE + 8 * DAY); await w.run();
+    const row = await w.invoice(id);
+    expect(row.lateFeeApplications).toHaveLength(1);
+    // That version's mapping does not read the three fields, and its fingerprint covers everything it reads.
+    const seenByOldApp = { ...row };
+    for (const unseen of ["reminderLog", "lateFeeApplications", "overdueNotifiedAt"] as const) delete seenByOldApp[unseen];
+    const { invoiceFingerprint } = await import("@/core/financial/snapshot");
+    w.provider.getInvoice = async () => seenByOldApp;
+    const attempt = await w.checkout(id);
+    expect(attempt.invoice.fingerprint).toBe(invoiceFingerprint(seenByOldApp));
+    await w.pay(attempt);
+    expect((await w.convex!.run((ctx) => ctx.db.query("invoices").first()))?.status).toBe("paid");
+  });
+
+  it("keeps history through a backup and restore, and pauses late fees", async () => {
+    await w.fees();
+    const id = await w.sent(100);
+    w.at(DUE + 8 * DAY); await w.run();
+    const before = await w.invoice(id);
+    const args = { userId: "local", serverSecret: process.env.TALLY_CONVEX_SERVER_SECRET };
+    const { bundle, revision } = await w.convex!.query(makeFunctionReference<"query">("backup:read"), args);
+    await w.convex!.mutation(makeFunctionReference<"mutation">("backup:replace"), { ...args, action: "import", confirmation: "REPLACE CLOUD DATA", expectedRevision: revision, bundle });
+    expect(await w.invoice(id)).toMatchObject({ lateFeeApplications: before.lateFeeApplications, overdueNotifiedAt: before.overdueNotifiedAt, total: 125 });
+    w.at(DUE + 50 * DAY);
+    expect(await w.run()).toMatchObject({ lateFeeStatus: "paused", lateFees: [] });
+  });
+});

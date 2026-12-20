@@ -19,6 +19,7 @@ import type { MileageEntry, MileageEntryCreateInput } from "@/core/mileage";
 import type { Contract, ContractCreateInput } from "@/core/contracts";
 import type { TaxPayment, TaxPaymentCreateInput } from "@/core/tax";
 import type { RateCard, RateCardCreateInput } from "@/core/rate-cards";
+import type { OverduePlan } from "@/core/dunning";
 
 // Re-exported so consumers can import every create-input type from the
 // storage contract module.
@@ -32,6 +33,17 @@ export type {
   TaxPaymentCreateInput,
   RateCardCreateInput,
 };
+
+export interface OverdueSettleInput {
+  now: number;
+  firstRunAt: number;
+  dryRun: boolean;
+}
+export interface OverdueSettlement {
+  plan: OverduePlan;
+  /** The invoice after the run (or as it would be, when previewing). */
+  invoice: Invoice;
+}
 
 type Optional<T, K extends keyof T> = Omit<T, K> & Partial<Pick<T, K>>;
 
@@ -47,7 +59,8 @@ export type SettingsPatch = {
   appearance?: Partial<Settings["appearance"]>;
   expenseCategories?: string[];
   dunning?: Partial<Omit<Settings["dunning"], "lateFee">> & {
-    lateFee?: Partial<Settings["dunning"]["lateFee"]>;
+    /** `maxTotal: null` removes the cap. `appliesFrom` is set by `mergeSettings` only. */
+    lateFee?: Partial<Omit<Settings["dunning"]["lateFee"], "maxTotal" | "appliesFrom">> & { maxTotal?: number | null };
   };
   tax?: Partial<Settings["tax"]>;
   analytics?: Partial<Settings["analytics"]>;
@@ -188,6 +201,15 @@ export interface StorageProvider {
   markInvoiceSent(invoice: Invoice): Promise<void>;
   /** Flip the invoice to "paid". */
   markInvoicePaid(invoiceId: ID): Promise<void>;
+
+  /**
+   * Plan what a reminder run does to one invoice and, unless previewing, store
+   * it. Implementations must read the invoice, the settings and the invoice's
+   * payments and write the result in ONE transaction, and this must be the only
+   * writer of reminder history and late fees. Optional: storage that cannot keep
+   * the history (Postgres, Neon) omits it, and runs there change nothing.
+   */
+  settleOverdue?(id: ID, input: OverdueSettleInput): Promise<OverdueSettlement | undefined>;
 
   // -- optional extension stores -------------------------------------------
   //

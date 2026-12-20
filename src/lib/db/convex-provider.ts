@@ -48,6 +48,8 @@ import type {
   ClientCreateInput,
   ExpenseCreateInput,
   InvoiceCreateInput,
+  OverdueSettleInput,
+  OverdueSettlement,
   ProjectCreateInput,
   SettingsPatch,
   StorageProvider,
@@ -363,6 +365,13 @@ export class ConvexStorageProvider implements StorageProvider {
   }
   async removeInvoice(id: ID): Promise<void> {
     await this.m("invoicesRemove", { id });
+  }
+  async settleOverdue(id: ID, { dryRun, ...at }: OverdueSettleInput): Promise<OverdueSettlement | undefined> {
+    type Reply = { plan: OverdueSettlement["plan"]; invoice: DbRow; changes?: boolean } | null;
+    let reply = (await this.q("overduePreview", { id, ...at })) as Reply;
+    // A mutation marks the workspace as changed, so call it only when there is something to store.
+    if (reply?.changes && !dryRun) reply = (await this.m("overdueSettle", { id, ...at })) as Reply;
+    return reply ? { plan: reply.plan, invoice: toInvoice(reply.invoice) } : undefined;
   }
 
   // -- settings ----------------------------------------------------------

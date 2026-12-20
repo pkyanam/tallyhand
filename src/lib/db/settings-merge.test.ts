@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 /** Changing one setting changes nothing else: every field, in every group, on every storage backend. */
 import "fake-indexeddb/auto";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Settings } from "@/core/entities";
 import type { SettingsPatch } from "@/core/storage";
 import { BACKENDS } from "./every-backend";
 
+/** When the late-fee terms were saved. The server adds it; a patch cannot. */
+const NOW = Date.UTC(2027, 0, 1);
 /** Every stored setting, none of them at its default. */
 const SAVED: Settings = {
   id: "singleton",
@@ -15,7 +17,7 @@ const SAVED: Settings = {
   reckoning: { enabled: false, dayOfWeek: 1, hourOfDay: 9, lastCompletedAtMs: 5 },
   expenseCategories: ["Alpha", "Beta"],
   appearance: { theme: "dark" },
-  dunning: { enabled: true, reminderDays: [3, 9], escalatingTone: false, lateFee: { enabled: true, type: "percent", amount: 5, graceDays: 4, recurring: "monthly", maxTotal: 50 } },
+  dunning: { enabled: true, reminderDays: [3, 9], escalatingTone: false, lateFee: { enabled: true, type: "percent", amount: 5, graceDays: 4, recurring: "monthly", maxTotal: 50, appliesFrom: NOW } },
   tax: { setAsidePercent: 0.4 },
   analytics: { weeklyBillableTargetHours: 25, monthlyRevenueTarget: 9000 },
   pluginSettings: { "stripe-payments": { enabled: false, statementDescriptor: "SYN" }, other: { key: "value" } },
@@ -34,8 +36,14 @@ const only = (path: string[], value: unknown): Tree => ({ [path[0]]: path.length
 const withField = (tree: Tree, [key, ...rest]: string[], value: unknown): Tree =>
   ({ ...tree, [key]: rest.length === 0 ? value : withField(tree[key] as Tree, rest, value) });
 
-const patch: SettingsPatch = Object.fromEntries(Object.entries(SAVED).filter(([key]) => key !== "id"));
+const without = <T extends object, K extends keyof T>(from: T, key: K) =>
+  Object.fromEntries(Object.entries(from).filter(([k]) => k !== key)) as Omit<T, K>;
+const terms = without(SAVED.dunning.lateFee, "appliesFrom");
+const patch: SettingsPatch = { ...without(SAVED, "id"), dunning: { ...SAVED.dunning, lateFee: terms } };
 const all = SAVED as unknown as Tree;
+
+beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"], now: NOW }); });
+afterEach(() => { vi.useRealTimers(); });
 
 describe.each(BACKENDS)("settings on %s", (_name, open) => {
   it("changes one field at a time and leaves its neighbours alone", async () => {
@@ -45,7 +53,9 @@ describe.each(BACKENDS)("settings on %s", (_name, open) => {
     expect(new Set(paths.map(([group]) => group))).toEqual(new Set(Object.keys(patch)));
     for (const path of paths) {
       const value = changed(path.at(-1)!, read(all, path));
-      const expected = withField(all, path, value);
+      // Turning late fees off also forgets when they were turned on.
+      const expected = path.join(".") === "dunning.lateFee.enabled"
+        ? withField(all, ["dunning", "lateFee"], { ...terms, enabled: false }) : withField(all, path, value);
       expect(await provider.updateSettings(only(path, value) as SettingsPatch), path.join(".")).toEqual(expected);
       expect(await provider.getSettings(), path.join(".")).toEqual(expected);
       expect(await provider.updateSettings(only(path, read(all, path)) as SettingsPatch)).toEqual(SAVED);
@@ -59,6 +69,38 @@ describe.each(BACKENDS)("settings on %s", (_name, open) => {
     expect(await provider.updateSettings({ dunning: { lateFee: {} }, tax: {}, analytics: {}, pluginSettings: { other: {} } })).toEqual(SAVED);
     expect(await provider.updateSettings({ dunning: undefined, business: undefined, expenseCategories: undefined })).toEqual(SAVED);
     expect(await provider.updateSettings({ dunning: null, analytics: [], expenseCategories: null } as never)).toEqual(SAVED);
+  });
+
+  it("keeps track of when late-fee terms start to apply", async () => {
+    const provider = await open();
+    const save = async (at: number, change: SettingsPatch["dunning"]) => {
+      vi.setSystemTime(at);
+      return (await provider.updateSettings({ dunning: change })).dunning.lateFee.appliesFrom;
+    };
+    // Setting terms is not turning fees on; a caller cannot claim an earlier start.
+    expect(await save(NOW, { lateFee: { amount: 9 } })).toBeUndefined();
+    expect(await save(NOW + 1, { lateFee: { enabled: true, appliesFrom: 5 } as never })).toBe(NOW + 1);
+    // Saving the same again, or something else, does not move it.
+    expect(await save(NOW + 2, { lateFee: { enabled: true, amount: 9, maxTotal: null } })).toBe(NOW + 1);
+    expect(await save(NOW + 3, { reminderDays: [5] })).toBe(NOW + 1);
+    // Changed terms start again from now.
+    let at = NOW + 10;
+    for (const change of [{ amount: 8 }, { type: "flat" as const }, { graceDays: 3 }, { recurring: "once" as const }, { maxTotal: 40 }, { maxTotal: null }])
+      expect(await save(++at, { lateFee: change }), JSON.stringify(change)).toBe(at);
+    // Nothing that fell due while reminders or fees were off is charged later.
+    expect(await save(NOW + 30, { enabled: false })).toBe(at);
+    expect(await save(NOW + 31, { enabled: true })).toBe(NOW + 31);
+    expect(await save(NOW + 40, { lateFee: { enabled: false } })).toBeUndefined();
+    expect(await save(NOW + 41, { lateFee: { enabled: true } })).toBe(NOW + 41);
+  });
+
+  it("removes the late-fee cap", async () => {
+    const provider = await open();
+    await provider.updateSettings(patch);
+    const { lateFee } = (await provider.updateSettings({ dunning: { lateFee: { maxTotal: null } } })).dunning;
+    expect(lateFee).not.toHaveProperty("maxTotal");
+    expect(lateFee).toMatchObject({ enabled: true, amount: 5 });
+    expect((await provider.getSettings()).dunning.lateFee).toEqual(lateFee);
   });
 
   it("replaces a list whole", async () => {

@@ -1,16 +1,20 @@
 import { describe, expect, it } from "vitest";
 import {
-  applyLateFeeToInvoice,
-  computeDunningActions,
-  computeLateFeeAmount,
   daysBetween,
   DEFAULT_DUNNING_CONFIG,
+  firstLateFeeAt,
+  firstOverdueRun,
   isOverdue,
+  overduePatch,
+  planOverdue,
+  planReminders,
   renderReminder,
   MS_PER_DAY,
   type DunningConfig,
+  type LateFeePolicy,
+  type OverdueContext,
 } from "./dunning";
-import type { Invoice } from "./entities";
+import { DEFAULT_SETTINGS, type Invoice } from "./entities";
 
 const DAY = MS_PER_DAY;
 const NOW = Date.UTC(2026, 8, 26, 12, 0, 0); // Sep 26 2026
@@ -41,7 +45,10 @@ function config(overrides: Partial<DunningConfig> = {}): DunningConfig {
   };
 }
 
-const clients = new Map([["cli_1", { id: "cli_1", name: "Acme Corp" }]]);
+const plan = (inv: Invoice, c: DunningConfig, ctx: Partial<OverdueContext> = {}) =>
+  planOverdue(inv, c, { now: NOW, firstRunAt: 0, payment: "none", currency: "USD", ...ctx });
+const written = (inv: Invoice, c: DunningConfig) =>
+  planReminders(inv, plan(inv, c), { ...DEFAULT_SETTINGS, dunning: c }, "Acme Corp", NOW);
 
 describe("daysBetween / isOverdue", () => {
   it("floors to whole days and never goes negative", () => {
@@ -60,53 +67,43 @@ describe("daysBetween / isOverdue", () => {
   });
 });
 
-describe("computeDunningActions reminders", () => {
-  it("emits reminders for every crossed schedule day without history", () => {
-    // 30 days overdue, schedule [7, 14, 30] → all three stages fire.
-    const actions = computeDunningActions([invoice()], clients, config(), NOW);
-    expect(actions.reminders.map((r) => r.reminderDay)).toEqual([7, 14, 30]);
-    expect(actions.reminders.map((r) => r.stage)).toEqual([0, 1, 2]);
-    expect(actions.newlyOverdue.map((i) => i.id)).toEqual(["inv_1"]);
+describe("planOverdue reminders", () => {
+  it("is due for every crossed schedule day without history", () => {
+    // 30 days overdue, schedule [7, 14, 30] → all three stages.
+    const c = config();
+    expect(plan(invoice(), c)).toMatchObject({ reminderDays: [7, 14, 30], newlyOverdue: true });
+    expect(written(invoice(), c).map((r) => r.stage)).toEqual([0, 1, 2]);
   });
 
   it("skips schedule days already recorded in reminderLog", () => {
-    const inv = invoice({
-      reminderLog: [{ reminderDay: 7, sentAt: NOW - 20 * DAY }],
-    });
-    const actions = computeDunningActions([inv], clients, config(), NOW);
-    expect(actions.reminders.map((r) => r.reminderDay)).toEqual([14, 30]);
+    const inv = invoice({ reminderLog: [{ reminderDay: 7, sentAt: NOW - 20 * DAY }] });
     // Reminder history exists → not "newly" overdue.
-    expect(actions.newlyOverdue).toEqual([]);
+    expect(plan(inv, config())).toMatchObject({ reminderDays: [14, 30], newlyOverdue: false });
   });
 
   it("ignores non-overdue and disabled configs", () => {
-    const notDue = invoice({ dueDate: NOW + DAY });
-    expect(
-      computeDunningActions([notDue], clients, config(), NOW).reminders,
-    ).toEqual([]);
-    expect(
-      computeDunningActions([invoice()], clients, config({ enabled: false }), NOW)
-        .reminders,
-    ).toEqual([]);
+    expect(plan(invoice({ dueDate: NOW + DAY }), config())).toMatchObject({ reminderDays: [], skipped: [{ reason: "not_overdue" }] });
+    expect(plan(invoice(), config({ enabled: false }))).toMatchObject({ reminderDays: [], skipped: [{ reason: "reminders_off" }] });
   });
 
   it("escalates tone across stages when enabled", () => {
-    const actions = computeDunningActions([invoice()], clients, config(), NOW);
-    const subjects = actions.reminders.map((r) => r.subject);
+    const subjects = written(invoice(), config()).map((r) => r.subject);
     expect(subjects[0]).toContain("Friendly reminder");
     expect(subjects[2]).toContain("Final notice");
   });
 
   it("uses the friendly tone for every stage when escalation is off", () => {
-    const actions = computeDunningActions(
-      [invoice()],
-      clients,
-      config({ escalatingTone: false }),
-      NOW,
-    );
-    for (const r of actions.reminders) {
-      expect(r.subject).toContain("Friendly reminder");
-    }
+    for (const r of written(invoice(), config({ escalatingTone: false }))) expect(r.subject).toContain("Friendly reminder");
+  });
+
+  it("asks for the amount in the invoice's currency", () => {
+    expect(written(invoice({ currency: "EUR" }), config())[0].body).toContain("\u20ac1000.00");
+    expect(written(invoice({ currency: "JPY" }), config())[0].body).toContain("JPY 1000 ");
+  });
+
+  it("reads the first run from any invoice's history", () => {
+    expect(firstOverdueRun([invoice()])).toBeUndefined();
+    expect(firstOverdueRun([invoice({ status: "paid", overdueNotifiedAt: 50 }), invoice({ reminderLog: [{ reminderDay: 7, sentAt: 40 }] })])).toBe(40);
   });
 });
 
@@ -124,120 +121,73 @@ describe("renderReminder", () => {
   });
 });
 
-describe("computeLateFeeAmount", () => {
-  const feeCfg = (overrides = {}) =>
-    config({
-      lateFee: {
-        enabled: true,
-        type: "percent",
-        amount: 1.5,
-        graceDays: 30,
-        recurring: "once",
-        ...overrides,
-      },
-    });
+describe("late fees", () => {
+  const fees = (overrides: Partial<LateFeePolicy> = {}) => config({ lateFee:
+    { enabled: true, type: "percent", amount: 1.5, graceDays: 30, recurring: "once", appliesFrom: 0, ...overrides } });
+  const overdue = (days: number, extra: Partial<Invoice> = {}) => invoice({ dueDate: NOW - days * DAY, updatedAt: NOW - 400 * DAY, createdAt: NOW - 400 * DAY, ...extra });
+  const fee = (inv: Invoice, c: DunningConfig) => plan(inv, c).lateFee?.amount ?? 0;
 
-  it("returns 0 before the grace period elapses", () => {
-    const inv = invoice({ dueDate: NOW - 10 * DAY });
-    expect(computeLateFeeAmount(inv, feeCfg().lateFee, NOW)).toBe(0);
+  it("falls due once the due day and the grace days are over", () => {
+    const local = Date.UTC(2026, 8, 1, 5); // midnight in New York
+    expect(firstLateFeeAt(local, 0)).toBe(local + DAY);
+    expect(firstLateFeeAt(local, 30)).toBe(local + 31 * DAY);
+    // A date without a time zone: that day ends last twelve hours after midnight UTC.
+    expect(firstLateFeeAt(Date.UTC(2026, 8, 1), 0)).toBe(Date.UTC(2026, 8, 2, 12));
+    expect([fee(overdue(30), fees()), fee(overdue(31), fees())]).toEqual([0, 15]);
   });
 
-  it("computes a percent fee of the invoice total", () => {
-    // 30 days overdue meets the 30-day grace threshold.
-    expect(computeLateFeeAmount(invoice(), feeCfg().lateFee, NOW)).toBe(15);
+  it("charges a percentage or a flat amount", () => {
+    expect(fee(overdue(31), fees())).toBe(15);
+    expect(fee(overdue(31), fees({ type: "flat", amount: 25 }))).toBe(25);
   });
 
-  it("computes a flat fee", () => {
-    const c = feeCfg({ type: "flat", amount: 25 });
-    expect(computeLateFeeAmount(invoice(), c.lateFee, NOW)).toBe(25);
+  it("takes a percentage of the invoice without the late fees already on it", () => {
+    const inv = overdue(75, { total: 1015, subtotal: 1015, lateFeeApplications: [{ appliedAt: NOW - 40 * DAY, amount: 15 }],
+      lineItems: [{ id: "a", description: "Late fee (1.5%, 31 days overdue)", quantity: 1, rate: 15, amount: 15, sourceType: "manual" }] });
+    expect(fee(inv, fees({ recurring: "monthly" }))).toBe(15);
   });
 
-  it("applies only once when recurring is 'once'", () => {
-    const inv = invoice({
-      lateFeeApplications: [{ appliedAt: NOW - 5 * DAY, amount: 15 }],
-    });
-    expect(computeLateFeeAmount(inv, feeCfg().lateFee, NOW)).toBe(0);
+  it("charges once when recurring is 'once'", () => {
+    expect(fee(overdue(35, { lateFeeApplications: [{ appliedAt: NOW - 2 * DAY, amount: 15 }] }), fees())).toBe(0);
   });
 
-  it("re-applies every 30 days when recurring is 'monthly'", () => {
-    const c = feeCfg({ recurring: "monthly" });
-    const inv = invoice({
-      dueDate: NOW - 75 * DAY,
-      lateFeeApplications: [{ appliedAt: NOW - 40 * DAY, amount: 15 }],
-    });
-    // 75 days overdue, grace 30 → windows at 30 and 60 days; one applied.
-    expect(computeLateFeeAmount(inv, c.lateFee, NOW)).toBe(15);
-    const inv2 = invoice({
-      dueDate: NOW - 75 * DAY,
-      lateFeeApplications: [
-        { appliedAt: NOW - 40 * DAY, amount: 15 },
-        { appliedAt: NOW - 10 * DAY, amount: 15 },
-      ],
-    });
-    expect(computeLateFeeAmount(inv2, c.lateFee, NOW)).toBe(0);
+  it("charges once per 30 days when recurring is 'monthly', and never for a month that has passed", () => {
+    const c = fees({ recurring: "monthly" });
+    // 75 days overdue, grace 30 → periods start on days 31 and 61; the second has no fee yet.
+    expect(fee(overdue(75, { lateFeeApplications: [{ appliedAt: NOW - 40 * DAY, amount: 15 }] }), c)).toBe(15);
+    expect(fee(overdue(75, { lateFeeApplications: [{ appliedAt: NOW - 40 * DAY, amount: 15 }, { appliedAt: NOW - 10 * DAY, amount: 15 }] }), c)).toBe(0);
+    const late = plan(overdue(135), c);
+    expect(late.lateFee?.amount).toBe(15);
+    expect(late.skipped).toEqual([expect.objectContaining({ reason: "month_missed", message: expect.stringContaining("3 earlier monthly fees were not charged") })]);
+  });
+
+  it("never charges more monthly fees than months overdue, also when the due date is moved later", () => {
+    const inv = overdue(35, { lateFeeApplications: [{ appliedAt: NOW - 70 * DAY, amount: 15 }, { appliedAt: NOW - 40 * DAY, amount: 15 }] });
+    expect(plan(inv, fees({ recurring: "monthly" }))).toMatchObject({ lateFee: null, skipped: [{ reason: "already_charged" }] });
   });
 
   it("respects the maxTotal cap", () => {
-    const c = feeCfg({ type: "flat", amount: 25, maxTotal: 30 });
-    // 65 days overdue, grace 30, monthly → windows at 30 and 60 days open.
-    const inv = invoice({
-      dueDate: NOW - 65 * DAY,
-      lateFeeApplications: [{ appliedAt: NOW - 5 * DAY, amount: 20 }],
-    });
-    const cm = feeCfg({
-      type: "flat",
-      amount: 25,
-      maxTotal: 30,
-      recurring: "monthly",
-    });
-    expect(computeLateFeeAmount(inv, cm.lateFee, NOW)).toBe(10);
-    expect(computeLateFeeAmount(invoice(), c.lateFee, NOW)).toBe(25);
+    const capped = { type: "flat" as const, amount: 25, maxTotal: 30 };
+    expect(fee(overdue(65, { lateFeeApplications: [{ appliedAt: NOW - 20 * DAY, amount: 20 }] }), fees({ ...capped, recurring: "monthly" }))).toBe(10);
+    expect(fee(overdue(31), fees(capped))).toBe(25);
+    expect(fee(overdue(31), fees({ ...capped, maxTotal: 0 }))).toBe(0);
   });
 
-  it("is disabled by default", () => {
-    expect(
-      computeLateFeeAmount(
-        invoice(),
-        DEFAULT_DUNNING_CONFIG.lateFee,
-        NOW,
-      ),
-    ).toBe(0);
+  it("is disabled by default, and paused until the terms are confirmed", () => {
+    expect(plan(overdue(31), config()).skipped).toEqual([]);
+    expect(plan(overdue(31), fees({ appliesFrom: undefined }))).toMatchObject({ lateFee: null, skipped: [{ reason: "terms_not_confirmed" }] });
   });
-});
 
-describe("applyLateFeeToInvoice", () => {
-  it("appends a line item and bumps totals", () => {
-    const inv = invoice();
-    const next = applyLateFeeToInvoice(
-      inv,
-      { invoiceId: inv.id, amount: 15, description: "Late fee (1.5%, 30 days overdue)" },
-      NOW,
-    );
-    expect(next.total).toBe(1015);
-    expect(next.subtotal).toBe(1015);
-    expect(next.lineItems).toHaveLength(1);
-    expect(next.lineItems[0].sourceType).toBe("manual");
-    expect(next.lineItems[0].amount).toBe(15);
-    expect(next.lateFeeApplications).toHaveLength(1);
-    expect(next.lateFeeApplications?.[0].amount).toBe(15);
-    // Original untouched (pure).
+  it("stores one line, the totals and the record, and leaves the invoice it was given alone", () => {
+    const inv = overdue(31, { reminderLog: [{ reminderDay: 7, sentAt: 1 }, { reminderDay: 14, sentAt: 2 }, { reminderDay: 30, sentAt: 3 }] });
+    const patch = overduePatch(inv, plan(inv, fees()), NOW);
+    expect(patch).toEqual({ subtotal: 1015, total: 1015, updatedAt: NOW, lateFeeApplications: [{ appliedAt: NOW, amount: 15 }],
+      lineItems: [{ id: expect.any(String), description: "Late fee (1.5%, 31 days overdue)", quantity: 1, rate: 15, amount: 15, sourceType: "manual" }] });
     expect(inv.total).toBe(1000);
   });
-});
 
-describe("computeDunningActions late fees", () => {
-  it("includes a late fee when the policy is enabled and grace has passed", () => {
-    const c = config({
-      lateFee: {
-        enabled: true,
-        type: "flat",
-        amount: 25,
-        graceDays: 14,
-        recurring: "once",
-      },
-    });
-    const actions = computeDunningActions([invoice()], clients, c, NOW);
-    expect(actions.lateFees).toHaveLength(1);
-    expect(actions.lateFees[0].amount).toBe(25);
+  it("does not move updatedAt for a reminder, because payments use it as the revision", () => {
+    const inv = overdue(8);
+    expect(overduePatch(inv, plan(inv, config()), NOW)).toEqual({ overdueNotifiedAt: NOW, reminderLog: [{ reminderDay: 7, sentAt: NOW }] });
   });
 });

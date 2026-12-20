@@ -20,8 +20,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { clientRepo, invoiceRepo, settingsRepo } from "@/lib/db/repos";
-import { computeDunningActions } from "@/core/dunning";
+import { invoiceRepo, settingsRepo } from "@/lib/db/repos";
+import { firstOverdueRun, isOverdue, planOverdue } from "@/core/dunning";
+import type { SettingsPatch } from "@/core/storage";
 import type { Settings } from "@/lib/db/types";
 import { formatCurrency } from "@/lib/utils";
 
@@ -32,28 +33,26 @@ import { formatCurrency } from "@/lib/utils";
 export function DunningCard({ settings }: { settings: Settings }) {
   const dunning = settings.dunning;
   const invoices = useLiveQuery(() => invoiceRepo.list(), []);
-  const clients = useLiveQuery(() => clientRepo.list(true), []);
 
   const updateDunning = (patch: Partial<Settings["dunning"]>) =>
     settingsRepo.update({ dunning: patch });
-  const updateLateFee = (patch: Partial<Settings["dunning"]["lateFee"]>) =>
+  const lateFee = dunning.lateFee;
+  const updateLateFee = (patch: NonNullable<NonNullable<SettingsPatch["dunning"]>["lateFee"]>) =>
     settingsRepo.update({ dunning: { lateFee: patch } });
+  // On only once the terms were saved since fees began to work; see mergeSettings.
+  const feesOn = lateFee.enabled && lateFee.appliesFrom !== undefined;
+  const feesPaused = lateFee.enabled && !feesOn;
+  const currency = settings.invoice.defaultCurrency || "USD";
 
   const preview = React.useMemo(() => {
-    if (!invoices || !clients || !dunning.enabled) return null;
-    const actions = computeDunningActions(
-      invoices.filter((i) => i.status === "sent"),
-      new Map(clients.map((c) => [c.id, { id: c.id, name: c.name }])),
-      dunning,
-      Date.now(),
-    );
-    const overdueIds = new Set([
-      ...actions.reminders.map((r) => r.invoiceId),
-      ...actions.lateFees.map((f) => f.invoiceId),
-      ...actions.newlyOverdue.map((i) => i.id),
-    ]);
-    return { actions, overdueIds };
-  }, [invoices, clients, dunning]);
+    if (!invoices || !dunning.enabled) return [];
+    const now = Date.now();
+    const firstRunAt = firstOverdueRun(invoices) ?? now;
+    return invoices
+      .filter((invoice) => isOverdue(invoice, now))
+      // Payments are not visible here; a run checks them and skips those invoices.
+      .map((invoice) => ({ invoice, plan: planOverdue(invoice, dunning, { now, firstRunAt, payment: "none", currency }) }));
+  }, [invoices, dunning, currency]);
 
   const commitReminderDays = (raw: string) => {
     const days = raw
@@ -69,9 +68,10 @@ export function DunningCard({ settings }: { settings: Settings }) {
       <CardHeader>
         <CardTitle>Dunning &amp; late fees</CardTitle>
         <CardDescription>
-          Automatic reminders for overdue invoices. Runs from{" "}
-          <code className="text-xs">POST /api/v1/dunning/run</code> (call it
-          from cron) — or preview below.
+          Keeps a record of reminders on overdue invoices and adds late fees.
+          Tallyhand emails no one. It happens when you or your agent start a
+          run, or when your own scheduler calls{" "}
+          <code className="text-xs">POST /api/v1/dunning/run</code>.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-5">
@@ -97,7 +97,8 @@ export function DunningCard({ settings }: { settings: Settings }) {
               disabled={!dunning.enabled}
             />
             <p className="text-xs text-muted-foreground">
-              Comma-separated. One reminder per day listed, per invoice.
+              Comma-separated. One reminder per day listed, per invoice. Days
+              that passed before your first run are skipped.
             </p>
           </div>
           <div className="flex items-end gap-2 pb-1">
@@ -119,7 +120,8 @@ export function DunningCard({ settings }: { settings: Settings }) {
           <div className="flex items-center gap-2">
             <Checkbox
               id="latefee-enabled"
-              checked={dunning.lateFee.enabled}
+              checked={feesOn}
+              aria-describedby="latefee-status"
               onCheckedChange={(c) =>
                 void updateLateFee({ enabled: c === true })
               }
@@ -129,6 +131,16 @@ export function DunningCard({ settings }: { settings: Settings }) {
               Apply late fees
             </Label>
           </div>
+          <p
+            id="latefee-status"
+            className={feesPaused ? "text-sm" : "text-xs text-muted-foreground"}
+          >
+            {feesOn
+              ? `On. Only fees that fall due after ${new Date(lateFee.appliesFrom!).toLocaleString()} are charged, the last time you turned fees on or changed these terms.`
+              : feesPaused
+                ? "Late fees are paused. Your terms were saved before fees worked here, so none has been or will be charged. Check the terms below, then tick this box to start. Only fees that fall due after that are charged."
+                : "Off. Check the terms below, then tick this box to start. Only fees that fall due after that are charged."}
+          </p>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <div className="grid gap-1.5">
               <Label>Type</Label>
@@ -137,20 +149,20 @@ export function DunningCard({ settings }: { settings: Settings }) {
                 onValueChange={(v) =>
                   void updateLateFee({ type: v as "flat" | "percent" })
                 }
-                disabled={!dunning.enabled || !dunning.lateFee.enabled}
+                disabled={!dunning.enabled}
               >
                 <SelectTrigger>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="percent">Percent of balance</SelectItem>
+                  <SelectItem value="percent">Percent of invoice, before late fees</SelectItem>
                   <SelectItem value="flat">Flat amount</SelectItem>
                 </SelectContent>
               </Select>
             </div>
             <div className="grid gap-1.5">
               <Label>
-                {dunning.lateFee.type === "flat" ? "Amount ($)" : "Rate (%)"}
+                {dunning.lateFee.type === "flat" ? `Amount (${currency})` : "Rate (%)"}
               </Label>
               <Input
                 type="number"
@@ -163,7 +175,7 @@ export function DunningCard({ settings }: { settings: Settings }) {
                   if (Number.isFinite(n) && n >= 0)
                     void updateLateFee({ amount: n });
                 }}
-                disabled={!dunning.enabled || !dunning.lateFee.enabled}
+                disabled={!dunning.enabled}
               />
             </div>
             <div className="grid gap-1.5">
@@ -179,7 +191,7 @@ export function DunningCard({ settings }: { settings: Settings }) {
                   if (Number.isFinite(n) && n >= 0)
                     void updateLateFee({ graceDays: n });
                 }}
-                disabled={!dunning.enabled || !dunning.lateFee.enabled}
+                disabled={!dunning.enabled}
               />
             </div>
             <div className="grid gap-1.5">
@@ -189,21 +201,22 @@ export function DunningCard({ settings }: { settings: Settings }) {
                 onValueChange={(v) =>
                   void updateLateFee({ recurring: v as "once" | "monthly" })
                 }
-                disabled={!dunning.enabled || !dunning.lateFee.enabled}
+                disabled={!dunning.enabled}
               >
                 <SelectTrigger>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="once">Once</SelectItem>
-                  <SelectItem value="monthly">Monthly</SelectItem>
+                  <SelectItem value="monthly">Every 30 days</SelectItem>
                 </SelectContent>
               </Select>
             </div>
           </div>
           <div className="grid gap-1.5 max-w-xs">
-            <Label>Maximum total fees per invoice ($) — blank for none</Label>
+            <Label htmlFor="latefee-cap">Maximum total fees per invoice ({currency}), blank for none</Label>
             <Input
+              id="latefee-cap"
               type="number"
               inputMode="decimal"
               min={0}
@@ -212,7 +225,7 @@ export function DunningCard({ settings }: { settings: Settings }) {
               onBlur={(e) => {
                 const raw = e.target.value.trim();
                 if (raw === "") {
-                  void updateLateFee({ maxTotal: undefined });
+                  if (lateFee.maxTotal !== undefined) void updateLateFee({ maxTotal: null });
                   return;
                 }
                 const n = Number.parseFloat(raw);
@@ -220,60 +233,58 @@ export function DunningCard({ settings }: { settings: Settings }) {
                   void updateLateFee({ maxTotal: n });
               }}
               placeholder="No cap"
-              disabled={!dunning.enabled || !dunning.lateFee.enabled}
+              disabled={!dunning.enabled}
             />
           </div>
           <p className="text-xs text-muted-foreground">
-            Fees are added as invoice line items and recorded per invoice, so
-            re-runs never double-apply.
+            A fee falls due once the due date and all grace days are over. It is
+            added to the sent invoice as a line. Each run charges at most the
+            current period&apos;s fee, and repeating a run adds nothing. A month with
+            no run is not charged later. Invoices with a payment or an open
+            checkout are left alone.
           </p>
         </div>
 
-        {preview && preview.overdueIds.size > 0 ? (
+        {preview.length > 0 ? (
           <div className="space-y-2">
             <Label>Overdue now</Label>
             <ul className="space-y-2">
-              {Array.from(preview.overdueIds).map((id) => {
-                const invoice = invoices?.find((i) => i.id === id);
-                if (!invoice) return null;
-                const reminders = preview.actions.reminders.filter(
-                  (r) => r.invoiceId === id,
-                );
-                const fee = preview.actions.lateFees.find(
-                  (f) => f.invoiceId === id,
-                );
-                return (
-                  <li
-                    key={id}
-                    className="flex flex-wrap items-center gap-2 rounded-md border px-3 py-2 text-sm"
-                  >
-                    <span className="font-mono">{invoice.invoiceNumber}</span>
-                    <span className="text-muted-foreground">
-                      {formatCurrency(invoice.total)}
+              {preview.map(({ invoice, plan }) => (
+                <li
+                  key={invoice.id}
+                  className="flex flex-wrap items-center gap-2 rounded-md border px-3 py-2 text-sm"
+                >
+                  <span className="font-mono">{invoice.invoiceNumber}</span>
+                  <span className="text-muted-foreground">
+                    {formatCurrency(invoice.total, invoice.currency ?? currency)}
+                  </span>
+                  {plan.reminderDays.length > 0 && (
+                    <Badge variant="secondary">
+                      {plan.reminderDays.length} reminder
+                      {plan.reminderDays.length === 1 ? "" : "s"} to record
+                    </Badge>
+                  )}
+                  {plan.lateFee && (
+                    <Badge variant="secondary">
+                      {formatCurrency(plan.lateFee.amount, invoice.currency ?? currency)} fee due
+                    </Badge>
+                  )}
+                  {(invoice.reminderLog?.length ?? 0) > 0 && (
+                    <span className="text-xs text-muted-foreground">
+                      {invoice.reminderLog?.length} recorded before
                     </span>
-                    {reminders.length > 0 && (
-                      <Badge variant="secondary">
-                        {reminders.length} reminder
-                        {reminders.length === 1 ? "" : "s"} due
-                      </Badge>
-                    )}
-                    {fee && (
-                      <Badge variant="secondary">
-                        {formatCurrency(fee.amount)} fee due
-                      </Badge>
-                    )}
-                    {(invoice.reminderLog?.length ?? 0) > 0 && (
-                      <span className="text-xs text-muted-foreground">
-                        {invoice.reminderLog?.length} sent before
-                      </span>
-                    )}
-                  </li>
-                );
-              })}
+                  )}
+                  {plan.skipped.map((skip) => (
+                    <span key={`${skip.reason}-${skip.reminderDay ?? ""}`} className="w-full text-xs text-muted-foreground">
+                      {skip.message}
+                    </span>
+                  ))}
+                </li>
+              ))}
             </ul>
             <p className="text-xs text-muted-foreground">
-              This is a live preview — nothing is sent until a dunning run
-              executes.
+              This is a preview. Nothing is recorded or charged until a run, and
+              a run skips invoices with a payment or an open checkout.
             </p>
           </div>
         ) : (

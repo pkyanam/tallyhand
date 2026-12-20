@@ -8,14 +8,13 @@ import { isDryRun } from "../../_lib/query";
 export const runtime = "nodejs";
 
 /**
- * Run dunning: compute reminder + late-fee actions for overdue invoices,
- * persist reminder logs and fee applications, and emit `onInvoiceOverdue`
- * for newly-overdue invoices.
+ * Record the reminders and late fees that are due on overdue invoices, and
+ * report per invoice what was recorded, charged and skipped. Emails no one.
  *
- * - `?dry_run=true` (or `{ "dryRun": true }`) previews without persisting.
- * - Optional body `{ "invoiceIds": [...] }` scopes the run.
- * - Idempotent via `Idempotency-Key` (real runs only — dry-run previews
- *   bypass idempotency so a retried key can't replay a preview).
+ * - `?dry_run=true` (or `{ "dryRun": true }`) returns the same report and changes nothing.
+ * - Optional body `{ "invoiceIds": [...] }` scopes the run; leave it out for every invoice.
+ * - Safe to repeat: a second run finds nothing left to do. Also accepts
+ *   `Idempotency-Key` (real runs only, so a retried key can't replay a preview).
  */
 export async function POST(req: Request) {
   const authErr = await requireApiToken(req, { preview: "query or body", body: ["dryRun", "invoiceIds"] });
@@ -34,6 +33,10 @@ export async function POST(req: Request) {
       !parsed.invoiceIds.every((id) => typeof id === "string")
     ) {
       return badRequest("invoiceIds must be an array of strings");
+    }
+    // An empty list used to mean every invoice, which is the opposite of what it says.
+    if (parsed.invoiceIds.length === 0) {
+      return badRequest("invoiceIds is empty; name at least one invoice, or leave it out to check every invoice");
     }
     invoiceIds = parsed.invoiceIds;
   }

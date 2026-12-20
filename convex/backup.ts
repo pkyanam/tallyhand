@@ -1,7 +1,7 @@
 import { v, ConvexError } from "convex/values";
 import { ownerQuery, ownerMutation } from "./access";
 import { DEFAULT_SETTINGS } from "../src/core/entities";
-import { normalizeSettings } from "../src/core/settings";
+import { normalizeSettings, pauseLateFees } from "../src/core/settings";
 import { validateCloudBackup, MAX_BACKUP_BYTES } from "../src/core/cloud-backup";
 import { TALLYHAND_BUNDLE_FORMAT } from "../src/core/backup";
 import { normalize as normalizeExtension } from "./extensions";
@@ -73,7 +73,7 @@ export const replace = ownerMutation({ args: {
       }
     }
   }
-  await ctx.db.insert("settings", { userId: args.userId, data: normalizeSettings(bundle?.settings ?? DEFAULT_SETTINGS) });
+  await ctx.db.insert("settings", { userId: args.userId, data: pauseLateFees(normalizeSettings(bundle?.settings ?? DEFAULT_SETTINGS)) });
   // Clerk identity/OAuth grants live outside Convex and are not account deletion.
   // Keep the monotonic revision so stale pre-reset writes cannot reuse a revision.
   return { action: args.action, complete: true, revokedApiKeys: tokens.length,

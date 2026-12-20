@@ -26,6 +26,7 @@ import { newId, now } from "@/core/id";
 import { mergeSettings, normalizeSettings } from "@/core/settings";
 import { DEFAULT_SETTINGS } from "@/core/entities";
 import { nextInvoiceNumber } from "@/core/billing-rules";
+import { settlePlan, type OnlinePayment } from "@/core/dunning";
 import type {
   Client,
   Expense,
@@ -39,6 +40,8 @@ import type {
   ClientCreateInput,
   ExpenseCreateInput,
   InvoiceCreateInput,
+  OverdueSettleInput,
+  OverdueSettlement,
   ProjectCreateInput,
   StorageProvider,
   SettingsPatch,
@@ -557,7 +560,7 @@ export class SqliteStorageProvider implements StorageProvider {
   }
 
   async updateInvoice(id: ID, patch: Partial<Invoice>): Promise<void> {
-    const existing = await this.getInvoice(id);
+    const existing = this.parse<Invoice>(this.getRow("invoices", id));
     if (!existing) return;
     // createdAt is immutable; mirror PATCHes may still send it — never rewrite.
     const next: Invoice = {
@@ -567,9 +570,35 @@ export class SqliteStorageProvider implements StorageProvider {
       createdAt: existing.createdAt,
       updatedAt: patch.updatedAt ?? now(),
     };
+    this.writeInvoice(next);
+  }
+
+  private writeInvoice(next: Invoice): void {
     this.db
       .prepare("UPDATE invoices SET client_id = ?, invoice_number = ?, status = ?, issue_date = ?, due_date = ?, public_token = ?, updated_at = ?, data = ? WHERE id = ?")
-      .run(next.clientId, next.invoiceNumber, next.status, next.issueDate, next.dueDate, next.publicToken ?? null, next.updatedAt, JSON.stringify(next), id);
+      .run(next.clientId, next.invoiceNumber, next.status, next.issueDate, next.dueDate, next.publicToken ?? null, next.updatedAt, JSON.stringify(next), next.id);
+  }
+
+  /** Online payments for an invoice, from the records the payment store writes to this same file. */
+  private onlinePayment(invoiceId: ID): OnlinePayment {
+    const table = this.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'financial_records'").get();
+    if (!table) return "none";
+    const records = this.db
+      .prepare("SELECT kind, json_extract(data, '$.state') AS state FROM financial_records WHERE invoice = ? AND kind IN ('payment', 'manual', 'attempt')")
+      .all(invoiceId) as unknown as Array<{ kind: string; state: string | null }>;
+    if (records.some((r) => r.kind !== "attempt")) return "recorded";
+    return records.some((r) => r.state !== "failed") ? "in_progress" : "none";
+  }
+
+  async settleOverdue(id: ID, { dryRun, ...at }: OverdueSettleInput): Promise<OverdueSettlement | undefined> {
+    return this.transaction(() => {
+      const existing = this.parse<Invoice>(this.getRow("invoices", id));
+      if (!existing) return undefined;
+      const settings = normalizeSettings(this.parse<Settings>(this.getRow("settings", "singleton")) ?? DEFAULT_SETTINGS);
+      const { plan, patch, invoice } = settlePlan(existing, settings, { ...at, payment: this.onlinePayment(id) });
+      if (!dryRun && Object.keys(patch).length > 0) this.writeInvoice(invoice);
+      return { plan, invoice };
+    });
   }
 
   async removeInvoice(id: ID): Promise<void> {

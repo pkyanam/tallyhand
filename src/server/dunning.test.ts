@@ -1,206 +1,69 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { DEFAULT_SETTINGS, type Invoice, type Settings } from "@/core/entities";
+// @vitest-environment jsdom
+/** The runner itself: hooks, scoping, and storage that cannot keep history. Rules: src/app/api/v1/_tests/overdue-runs.test.ts. */
+import "fake-indexeddb/auto";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Invoice } from "@/core/entities";
 import type { StorageProvider } from "@/core/storage";
+import { BACKENDS } from "@/lib/db/every-backend";
 import { pluginRegistry, type Plugin } from "@/plugins";
 import { runDunning } from "./dunning";
 
 const DAY = 86_400_000;
 const NOW = new Date("2026-09-26T12:00:00Z").getTime();
 
-function makeInvoice(overrides: Partial<Invoice> = {}): Invoice {
-  return {
-    id: "inv_1",
-    clientId: "client_1",
-    invoiceNumber: "INV-001",
-    issueDate: NOW - 40 * DAY,
-    dueDate: NOW - 10 * DAY,
-    status: "sent",
-    lineItems: [],
-    subtotal: 1000,
-    total: 1000,
-    createdAt: NOW - 40 * DAY,
-    updatedAt: NOW - 40 * DAY,
-    ...overrides,
-  };
-}
-
-interface FakeDb {
-  invoices: Map<string, Invoice>;
-  settings: Settings;
-}
-
-/** Minimal in-memory StorageProvider — only what runDunning touches. */
-function makeProvider(db: FakeDb): StorageProvider {
-  return {
-    providerName: "fake",
-    listInvoices: async () => Array.from(db.invoices.values()),
-    getInvoice: async (id: string) => db.invoices.get(id),
-    updateInvoice: async (id: string, patch: Partial<Invoice>) => {
-      const current = db.invoices.get(id);
-      if (current) db.invoices.set(id, { ...current, ...patch });
-    },
-    listClients: async () => [
-      {
-        id: "client_1",
-        name: "Acme",
-        archived: false,
-        createdAt: 0,
-        updatedAt: 0,
-      },
-    ],
-    getSettings: async () => db.settings,
-  } as unknown as StorageProvider;
-}
-
-function makeSettings(
-  dunning: Partial<Settings["dunning"]> = {},
-): Settings {
-  return {
-    ...DEFAULT_SETTINGS,
-    dunning: { ...DEFAULT_SETTINGS.dunning, ...dunning },
-  };
-}
-
 const seenOverdue: Invoice[] = [];
 const capturePlugin: Plugin = {
-  manifest: {
-    name: "test-dunning-capture",
-    version: "0.0.0",
-    description: "test",
-  },
-  activate(ctx) {
-    ctx.hooks.on("onInvoiceOverdue", (invoice) => {
-      seenOverdue.push(invoice);
-    });
-  },
+  manifest: { name: "test-dunning-capture", version: "0.0.0", description: "test" },
+  activate(ctx) { ctx.hooks.on("onInvoiceOverdue", (invoice) => { seenOverdue.push(invoice); }); },
 };
+beforeEach(() => { pluginRegistry.register(capturePlugin); vi.useFakeTimers({ toFake: ["Date"], now: NOW - 40 * DAY }); });
+afterEach(() => { seenOverdue.length = 0; pluginRegistry.unregister("test-dunning-capture"); vi.useRealTimers(); });
 
-afterEach(() => {
-  seenOverdue.length = 0;
-  pluginRegistry.unregister("test-dunning-capture");
+async function sent(provider: StorageProvider, invoiceNumber: string, send = true) {
+  const invoice = await provider.createInvoice({ clientId: "client_1", invoiceNumber, issueDate: NOW - 40 * DAY, dueDate: NOW - 10 * DAY, status: "draft",
+    lineItems: [{ id: "li", description: "Work", quantity: 1, rate: 1000, amount: 1000, sourceType: "manual" }], subtotal: 1000, total: 1000 });
+  if (send) await provider.markInvoiceSent(invoice);
+  return invoice.id;
+}
+const run = async (provider: StorageProvider, opts: object) => runDunning(provider, await provider.getSettings(), opts);
+const opened = async (name: string) => BACKENDS.find(([n]) => n === name)![1]();
+
+describe.each(["sqlite", "convex"])("runDunning on %s", (name) => {
+  it("does nothing when reminders are turned off", async () => {
+    const provider = await opened(name), id = await sent(provider, "S-1");
+    await provider.updateSettings({ dunning: { enabled: false } });
+    expect(await run(provider, { now: NOW })).toMatchObject({ enabled: false, reminders: [], invoices: [], notice: expect.stringContaining("turned off") });
+    expect((await provider.getInvoice(id))?.overdueNotifiedAt).toBeUndefined();
+  });
+
+  it("announces a newly overdue invoice once, and not in a preview", async () => {
+    const provider = await opened(name), id = await sent(provider, "S-1");
+    expect((await run(provider, { now: NOW - 9 * DAY, dryRun: true })).newlyOverdue).toHaveLength(1);
+    expect(seenOverdue).toHaveLength(0);
+    for (const now of [NOW - 9 * DAY, NOW - 9 * DAY, NOW]) await run(provider, { now });
+    expect(seenOverdue.map((i) => i.id)).toEqual([id]);
+    expect(await provider.getInvoice(id)).toMatchObject({ overdueNotifiedAt: NOW - 9 * DAY, reminderLog: [{ reminderDay: 7, sentAt: NOW }] });
+  });
+
+  it("ignores drafts, and scopes to invoiceIds when given", async () => {
+    const provider = await opened(name);
+    await sent(provider, "S-draft", false);
+    const one = await sent(provider, "S-1"), two = await sent(provider, "S-2");
+    expect(await run(provider, { now: NOW - 9 * DAY, invoiceIds: [two] })).toMatchObject({ invoicesChecked: 1, invoices: [{ invoiceId: two }] });
+    expect((await provider.getInvoice(one))?.overdueNotifiedAt).toBeUndefined();
+    expect((await run(provider, { now: NOW })).invoicesChecked).toBe(2);
+  });
 });
 
-describe("runDunning", () => {
-  it("short-circuits when dunning is disabled", async () => {
-    const db: FakeDb = {
-      invoices: new Map([["inv_1", makeInvoice()]]),
-      settings: makeSettings({ enabled: false }),
-    };
-    const report = await runDunning(makeProvider(db), db.settings, { now: NOW });
-    expect(report.enabled).toBe(false);
-    expect(report.reminders).toHaveLength(0);
-    expect(db.invoices.get("inv_1")?.reminderLog).toBeUndefined();
-  });
-
-  it("sends due reminders, persists the log, and emits onInvoiceOverdue", async () => {
-    pluginRegistry.register(capturePlugin);
-    const db: FakeDb = {
-      // 10 days overdue → schedule [7, 14, 30] has day 7 due.
-      invoices: new Map([["inv_1", makeInvoice()]]),
-      settings: makeSettings(),
-    };
-    const report = await runDunning(makeProvider(db), db.settings, { now: NOW });
-    expect(report.enabled).toBe(true);
-    expect(report.overdueCount).toBe(1);
-    expect(report.reminders).toHaveLength(1);
-    expect(report.reminders[0]?.reminderDay).toBe(7);
-    expect(report.newlyOverdue).toHaveLength(1);
-    expect(seenOverdue).toHaveLength(1);
-    expect(seenOverdue[0]?.id).toBe("inv_1");
-    // Persisted.
-    expect(db.invoices.get("inv_1")?.reminderLog).toEqual([
-      { reminderDay: 7, sentAt: NOW },
-    ]);
-  });
-
-  it("does not duplicate reminders or re-emit the hook on a second run", async () => {
-    pluginRegistry.register(capturePlugin);
-    const db: FakeDb = {
-      invoices: new Map([
-        [
-          "inv_1",
-          makeInvoice({ reminderLog: [{ reminderDay: 7, sentAt: NOW - DAY }] }),
-        ],
-      ]),
-      settings: makeSettings(),
-    };
-    const report = await runDunning(makeProvider(db), db.settings, { now: NOW });
-    expect(report.reminders).toHaveLength(0);
-    expect(report.newlyOverdue).toHaveLength(0);
-    expect(seenOverdue).toHaveLength(0);
-    expect(db.invoices.get("inv_1")?.reminderLog).toHaveLength(1);
-  });
-
-  it("dry-run computes actions without persisting or emitting", async () => {
-    pluginRegistry.register(capturePlugin);
-    const db: FakeDb = {
-      invoices: new Map([["inv_1", makeInvoice()]]),
-      settings: makeSettings(),
-    };
-    const report = await runDunning(makeProvider(db), db.settings, {
-      now: NOW,
-      dryRun: true,
-    });
-    expect(report.dryRun).toBe(true);
-    expect(report.reminders).toHaveLength(1);
-    expect(db.invoices.get("inv_1")?.reminderLog).toBeUndefined();
-    expect(seenOverdue).toHaveLength(0);
-  });
-
-  it("applies late fees past the grace period", async () => {
-    const db: FakeDb = {
-      // 45 days overdue; fee: 1.5%/mo after 30-day grace.
-      invoices: new Map([
-        ["inv_1", makeInvoice({ dueDate: NOW - 45 * DAY })],
-      ]),
-      settings: makeSettings({
-        lateFee: {
-          enabled: true,
-          type: "percent",
-          amount: 1.5,
-          graceDays: 30,
-          recurring: "monthly",
-        },
-      }),
-    };
-    const report = await runDunning(makeProvider(db), db.settings, { now: NOW });
-    expect(report.lateFees).toHaveLength(1);
-    expect(report.lateFees[0]?.amount).toBeGreaterThan(0);
-    const updated = db.invoices.get("inv_1");
-    expect(updated?.lateFeeApplications).toHaveLength(1);
-    expect(updated?.total).toBeGreaterThan(1000);
-    // Fee shows up as a line item.
-    expect(
-      updated?.lineItems.some((li) => li.description.includes("Late fee")),
-    ).toBe(true);
-  });
-
-  it("ignores draft and paid invoices", async () => {
-    const db: FakeDb = {
-      invoices: new Map([
-        ["inv_draft", makeInvoice({ id: "inv_draft", status: "draft" })],
-        ["inv_paid", makeInvoice({ id: "inv_paid", status: "paid" })],
-      ]),
-      settings: makeSettings(),
-    };
-    const report = await runDunning(makeProvider(db), db.settings, { now: NOW });
-    expect(report.invoicesChecked).toBe(0);
-    expect(report.overdueCount).toBe(0);
-  });
-
-  it("scopes to invoiceIds when provided", async () => {
-    const db: FakeDb = {
-      invoices: new Map([
-        ["inv_1", makeInvoice({ id: "inv_1" })],
-        ["inv_2", makeInvoice({ id: "inv_2", invoiceNumber: "INV-002" })],
-      ]),
-      settings: makeSettings(),
-    };
-    const report = await runDunning(makeProvider(db), db.settings, {
-      now: NOW,
-      invoiceIds: ["inv_2"],
-    });
-    expect(report.invoicesChecked).toBe(1);
-    expect(report.reminders[0]?.invoiceId).toBe("inv_2");
+describe.each(["postgres", "neon"])("runDunning on %s, which cannot keep the history", (name) => {
+  it("lists what is due every time, records nothing and never charges", async () => {
+    const provider = await opened(name), id = await sent(provider, "S-1"), before = await provider.getInvoice(id);
+    await provider.updateSettings({ dunning: { lateFee: { enabled: true, type: "flat", amount: 25, graceDays: 1 } } });
+    for (let i = 0; i < 2; i++) {
+      const report = await run(provider, { now: NOW });
+      expect(report).toMatchObject({ lateFees: [], reminders: [{ reminderDay: 7 }],
+        invoices: [{ invoiceId: id, remindersRecorded: [], lateFee: 0, total: 1000, skipped: [{ reason: "history_not_kept" }] }] });
+    }
+    expect(await provider.getInvoice(id)).toEqual(before);
   });
 });
