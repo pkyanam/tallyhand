@@ -195,6 +195,20 @@ describe("late fees in settings", () => {
     expect(field(/Rate/).value).toBe("3");
   });
 
+  it("turns reminders on with the revision of the settings on screen, and off without one", async () => {
+    const shown = (enabled: boolean) => ({ ...DEFAULT_SETTINGS, dunning: { ...DEFAULT_SETTINGS.dunning, enabled,
+      lateFee: { ...DEFAULT_SETTINGS.dunning.lateFee, enabled: true, appliesFrom: 1, currency: "USD" } } });
+    const view = render(<DunningCard settings={shown(false)} />);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Enable dunning" }));
+    // Fees are on, so reminders on is when charging starts: the server needs to know what the page showed.
+    const revision = await settingsRevision(shown(false));
+    await waitFor(() => expect(update).toHaveBeenCalledWith({ revision, dunning: { enabled: true } }));
+    update.mockReset();
+    view.rerender(<DunningCard settings={shown(true)} />);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Enable dunning" }));
+    await waitFor(() => expect(update).toHaveBeenCalledWith({ dunning: { enabled: false } }));
+  });
+
   it("cannot be turned on with a stored percentage that is taken for a mistake", async () => {
     page({ enabled: true, type: "percent", amount: 2000 });
     expect((box() as HTMLButtonElement).disabled).toBe(true);

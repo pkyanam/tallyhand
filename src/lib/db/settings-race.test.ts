@@ -42,3 +42,16 @@ describe.each(ATOMIC)("settings saves at the same time on %s", (_name, open) => 
     else expect([results[1], settings.dunning.lateFee.enabled]).toEqual([409, false]);
   });
 });
+
+describe("Convex's answer to a refused save", () => {
+  // The app turns CONFLICT into 409 and BAD_REQUEST into 400 (src/lib/db/convex-client.ts); a
+  // stale save reported as BAD_REQUEST would tell the caller its request was malformed.
+  const code = (p: Promise<unknown>) => p.then(() => "saved", (error: { data?: { code?: string } }) => error.data?.code);
+  it("is CONFLICT for a stale revision and for a missing one, and BAD_REQUEST for a rule", async () => {
+    const provider = (await ATOMIC.find(([name]) => name === "convex")![1]());
+    const turnOn = { dunning: { lateFee: { enabled: true, type: "flat" as const, amount: 25, currency: "USD" } } };
+    expect(await code(provider.updateSettings({ ...turnOn, revision: "0000000000000000" }))).toBe("CONFLICT");
+    expect(await code(provider.updateSettings(turnOn))).toBe("CONFLICT");
+    expect(await code(provider.updateSettings({ dunning: { lateFee: { type: "flat" } } }))).toBe("BAD_REQUEST");
+  });
+});
