@@ -191,12 +191,13 @@ twice, is refused with a 400 and nothing is done. MCP:
 `preview_overdue_reminders`, `run_overdue_reminders`. CLI: `tally reminders`.
 
 **To charge late fees, turn them on in Settings**, or send
-`PATCH /settings {"dunning":{"lateFee":{"enabled":true}}}`. Terms saved before
-fees worked on the hosted service stay paused until you do this. Settings then
-show `lateFee.appliesFrom` and `lateFee.currency`, which only the server sets.
-When you write settings back, send only the fields you change: sending
-`enabled: true` turns late fees on. Add `?dry_run=true` to see, in `warnings`,
-what a change would charge before you save it.
+`PATCH /settings` with, for a flat fee of 25 dollars,
+`{"dunning":{"lateFee":{"enabled":true,"type":"flat","amount":25,"currency":"USD"}}}`.
+`enabled: true` alone is enough when the fee is only a percentage, or when its
+amounts are already recorded in your default currency. Terms saved before fees
+worked on the hosted service stay paused until you do this. Settings then show
+`lateFee.appliesFrom`, which only the server sets. Add `?dry_run=true` to see, in
+`warnings`, what a change would charge before you save it.
 
 - Only fees that fall due after `appliesFrom` are charged. It moves forward when
   you change the terms or turn reminders back on.
@@ -215,13 +216,25 @@ what a change would charge before you save it.
   the stored number would mean something else.
 - A percentage above 50 is refused as a mistake. If one is already stored, it is
   not charged. Use a flat amount for a larger fee.
-- Flat amounts and the limit are in `lateFee.currency`: your default currency
-  when you turned late fees on, or when you first gave an amount of money to
-  percentage terms that had none. Invoices in another currency get no fee under
-  those terms. Changing your default currency does not change it. To move, turn
-  late fees off, then on again with every amount for the new currency; without
-  the amounts this is refused with a 400. An invoice
-  that names no currency gets no such fee unless your default currency is USD.
+- Flat amounts and the limit are in `lateFee.currency`. Invoices in another
+  currency get no fee under those terms, and changing your default currency does
+  not change it. An invoice that names no currency gets no such fee unless your
+  default currency is USD.
+- **An amount counts as chosen in a currency only if you enter it or name the
+  currency.** Send `currency` with the amounts; it must be your default currency,
+  with every amount, or the one they are already in. Without `currency`, a new
+  number is taken in your default currency. While fees are on in another
+  currency, a new number without `currency` is refused.
+- Sending the same number again without `currency` confirms nothing. If an amount
+  is recorded in another currency than your default, or was stored before
+  currencies were recorded, fees cannot be turned on with it: the request gets a
+  400 that says what to send. Saving other terms, such as the grace days, works
+  and leaves the amount as it was.
+- `enabled: false` always turns late fees off.
+- **Reading settings and writing them back.** While fees are off you can send the
+  whole `dunning` group back; unchanged amounts stay as they are. While fees are
+  on, leave out `appliesFrom`, or the request gets a 400. It is safest to send
+  only the fields you change, because `enabled: true` turns late fees on.
 - Invoices with a recorded payment or an open online checkout are left alone. An
   abandoned checkout counts as open until Tallyhand learns that it expired.
 - A document whose type says credit note, credit memo, pro forma, estimate,

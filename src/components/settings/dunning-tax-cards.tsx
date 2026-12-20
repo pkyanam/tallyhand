@@ -24,6 +24,7 @@ import {
 import { invoiceRepo, settingsRepo } from "@/lib/db/repos";
 import { describeLateFee, firstOverdueRun, isOverdue, lateFeesOn, namesMoney, otherCurrencyNotice, planOverdue, type LateFeePolicy } from "@/core/dunning";
 import { lateFeeProblem, workspaceCurrency } from "@/core/settings";
+import type { SettingsPatch } from "@/core/storage";
 import type { Settings } from "@/lib/db/types";
 import { formatCurrency } from "@/lib/utils";
 
@@ -44,12 +45,21 @@ export function LateFeeCurrencyHint({ settings }: { settings: Settings }) {
 }
 
 /** The late-fee fields as typed. Text, so that a field can be empty while it is being changed. */
-interface LateFeeEdits { type?: LateFeePolicy["type"]; amount?: string; graceDays?: string; recurring?: LateFeePolicy["recurring"]; maxTotal?: string }
+interface LateFeeEdits {
+  type?: LateFeePolicy["type"]; amount?: string; graceDays?: string; recurring?: LateFeePolicy["recurring"]; maxTotal?: string;
+  /** The currency on screen when each amount was typed or confirmed. */
+  amountIn?: string; maxTotalIn?: string;
+}
+type LateFeeChange = NonNullable<NonNullable<SettingsPatch["dunning"]>["lateFee"]>;
 
 /**
- * Late-fee terms are one decision. Nothing is saved while typing: the sentence
- * above the buttons says what the terms on screen would charge, and saving them
- * or turning fees on sends all of them together.
+ * Late-fee terms are one decision. Nothing is saved while typing, and the
+ * sentence above the buttons says what the terms on screen would charge.
+ *
+ * Saving sends only what was edited. Turning fees on sends every term on screen.
+ * Amounts of money go with the currency shown beside them, and only once the
+ * customer has typed or confirmed them in it: a number stored in another
+ * currency must not be sent back as if it had been chosen in this one.
  */
 function LateFeeTerms({ settings }: { settings: Settings }) {
   const { dunning } = settings;
@@ -73,27 +83,47 @@ function LateFeeTerms({ settings }: { settings: Settings }) {
   const maxTotal = shown.maxTotal.trim() === "" ? null : number(shown.maxTotal);
   const terms = amount === undefined || graceDays === undefined || maxTotal === undefined ? null
     : { type: shown.type, amount, graceDays, recurring: shown.recurring, maxTotal };
-  const dirty = !terms || terms.type !== saved.type || terms.amount !== saved.amount || terms.graceDays !== saved.graceDays
-    || terms.recurring !== saved.recurring || terms.maxTotal !== (saved.maxTotal ?? null);
   // Once on, amounts of money stay in the currency they were turned on in.
   const feeCurrency = feesOn && namesMoney(saved) ? saved.currency! : currency;
-  const currencyNotice = otherCurrencyNotice(saved, currency)
-    ?? (!feesOn && namesMoney(saved) && saved.currency !== undefined && saved.currency !== currency
-      ? `The amounts below were entered in ${saved.currency}. Your default currency is now ${currency}, so change them to ${currency} before you turn late fees on.` : undefined);
+  const money = ([...(shown.type === "flat" ? ["amount"] : []), ...(shown.maxTotal.trim() !== "" ? ["maxTotal"] : [])]) as Array<"amount" | "maxTotal">;
+  const settled = feesOn || (namesMoney(saved) && saved.currency === currency);
+  const unconfirmed = !settled && money.some((key) => edits[`${key}In`] !== feeCurrency);
+  const moneyEdited = money.some((key) => edits[`${key}In`] !== undefined);
+  const currencyNotice = otherCurrencyNotice(saved, currency) ?? (unconfirmed && namesMoney(saved)
+    ? `${saved.currency ? `The amounts below were entered in ${saved.currency}, and your default currency is now ${currency}.` : "Tallyhand did not record which currency the amounts below were entered in."} Enter them again in ${currency} before you turn late fees on, or confirm them if they are already right.`
+    : undefined);
+
+  // What "Save" sends: the edited fields. A type always goes with its amount.
+  const changes: LateFeeChange = !terms ? {} : {
+    ...(terms.type !== saved.type ? { type: terms.type, amount: terms.amount } : terms.amount !== saved.amount ? { amount: terms.amount } : {}),
+    ...(terms.graceDays !== saved.graceDays ? { graceDays: terms.graceDays } : {}),
+    ...(terms.recurring !== saved.recurring ? { recurring: terms.recurring } : {}),
+    ...(terms.maxTotal !== (saved.maxTotal ?? null) ? { maxTotal: terms.maxTotal } : {}),
+  };
+  const amounts: LateFeeChange = !terms || money.length === 0 ? {}
+    : { ...Object.fromEntries(money.map((key) => [key, terms[key]])), currency: feeCurrency };
+  if (moneyEdited && !unconfirmed) Object.assign(changes, amounts);
+  const dirty = !terms || Object.keys(changes).length > 0;
+
   const problem = !terms
     ? amount === undefined
       ? shown.type === "percent" ? "Enter the rate, in percent." : `Enter the amount, in ${feeCurrency}.`
       : "Enter whole grace days, and a maximum that is a number or blank."
-    : lateFeeProblem(settings, { dunning: { lateFee: terms } });
+    : moneyEdited && unconfirmed ? `Enter or confirm every amount in ${feeCurrency}.`
+    : lateFeeProblem(settings, { dunning: { lateFee: changes } });
+  // Terms that may be stored are not always terms that may be charged.
+  const turnOn: LateFeeChange = { enabled: true, ...terms, ...amounts };
+  const cannotTurnOn = feesOn ? undefined : problem
+    ?? (unconfirmed ? `Late fees can be turned on once every amount is entered or confirmed in ${feeCurrency}.` : lateFeeProblem(settings, { dunning: { lateFee: turnOn } }));
 
   const edit = (change: LateFeeEdits) => { setFailed(null); setEdits((before) => ({ ...before, ...change })); };
-  const save = async (change: NonNullable<Parameters<typeof settingsRepo.update>[0]["dunning"]>["lateFee"]) => {
+  const save = async (change: LateFeeChange) => {
     setFailed(null);
     try {
       await settingsRepo.update({ dunning: { lateFee: change } });
       setEdits({});
     } catch {
-      setFailed("This could not be saved, so nothing has changed. Try again.");
+      setFailed("This could not be saved, so nothing has changed. The settings may have been changed elsewhere: reload the page, check the terms and try again.");
     }
   };
   const disabled = !dunning.enabled;
@@ -107,9 +137,9 @@ function LateFeeTerms({ settings }: { settings: Settings }) {
           aria-describedby="latefee-status latefee-charge"
           onCheckedChange={(c) => {
             if (c !== true) void save({ enabled: false });
-            else if (terms) void save({ enabled: true, ...terms });
+            else void save(turnOn);
           }}
-          disabled={disabled || (!feesOn && problem !== undefined)}
+          disabled={disabled || cannotTurnOn !== undefined}
         />
         <Label htmlFor="latefee-enabled" className="font-medium">
           Apply late fees
@@ -126,13 +156,18 @@ function LateFeeTerms({ settings }: { settings: Settings }) {
             : "Off. Check the terms below, then tick this box to start. Only fees that fall due after that are charged."}
       </p>
       {currencyNotice && <p role="status" className="text-sm">{currencyNotice}</p>}
+      {unconfirmed && terms && (
+        <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={() => edit({ amountIn: feeCurrency, maxTotalIn: feeCurrency })}>
+          Use these amounts in {feeCurrency}
+        </Button>
+      )}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="grid gap-1.5">
           <Label>Type</Label>
           <Select
             value={shown.type}
             // A number typed for the other type means something else, so it is cleared.
-            onValueChange={(v) => edit({ type: v as LateFeePolicy["type"], amount: v === saved.type ? String(saved.amount) : "" })}
+            onValueChange={(v) => edit({ type: v as LateFeePolicy["type"], amount: v === saved.type ? String(saved.amount) : "", amountIn: undefined })}
             disabled={disabled}
           >
             <SelectTrigger aria-label="Late fee type">
@@ -154,7 +189,7 @@ function LateFeeTerms({ settings }: { settings: Settings }) {
             inputMode="decimal"
             min={0}
             value={shown.amount}
-            onChange={(e) => edit({ amount: e.target.value })}
+            onChange={(e) => edit({ amount: e.target.value, amountIn: feeCurrency })}
             disabled={disabled}
           />
         </div>
@@ -195,18 +230,18 @@ function LateFeeTerms({ settings }: { settings: Settings }) {
           inputMode="decimal"
           min={0}
           value={shown.maxTotal}
-          onChange={(e) => edit({ maxTotal: e.target.value })}
+          onChange={(e) => edit({ maxTotal: e.target.value, maxTotalIn: feeCurrency })}
           placeholder="No cap"
           disabled={disabled}
         />
       </div>
       <p id="latefee-charge" role="status" className="text-sm">
-        {problem ?? `${feesOn && !dirty ? "" : feesOn ? "If you save: " : "If you turn late fees on: "}${describeLateFee({ ...saved, ...terms!, maxTotal: terms!.maxTotal ?? undefined }, feeCurrency)}`}
+        {problem ?? cannotTurnOn ?? `${feesOn && !dirty ? "" : feesOn ? "If you save: " : "If you turn late fees on: "}${describeLateFee({ ...saved, ...terms!, maxTotal: terms!.maxTotal ?? undefined }, feeCurrency)}`}
       </p>
       {failed && <p role="alert" className="text-sm text-destructive">{failed}</p>}
       {dirty && (
         <div className="flex gap-2">
-          <Button type="button" size="sm" disabled={disabled || problem !== undefined} onClick={() => { if (terms) void save(terms); }}>
+          <Button type="button" size="sm" disabled={disabled || problem !== undefined} onClick={() => void save(changes)}>
             Save late-fee terms
           </Button>
           <Button type="button" size="sm" variant="outline" onClick={() => { setFailed(null); setEdits({}); }}>

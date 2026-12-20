@@ -2,8 +2,11 @@
 /** What the settings page says and saves about late fees. */
 import React from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { settlePlan } from "@/core/dunning";
 import { DEFAULT_SETTINGS, type Invoice, type Settings } from "@/core/entities";
+import { mergeSettings } from "@/core/settings";
+import type { SettingsPatch } from "@/core/storage";
 
 const update = vi.hoisted(() => vi.fn());
 const invoices = vi.hoisted(() => ({ list: [] as unknown[] }));
@@ -60,7 +63,7 @@ describe("late fees in settings", () => {
     expect(screen.getByText("If you save: Overdue invoices are charged 5% of the invoice total, once, after 5 grace days, with no maximum.")).toBeTruthy();
     expect(update).not.toHaveBeenCalled();
     fireEvent.click(saveButton()!);
-    await waitFor(() => expect(update).toHaveBeenCalledWith({ dunning: { lateFee: { type: "percent", amount: 5, graceDays: 5, recurring: "once", maxTotal: null } } }));
+    await waitFor(() => expect(update).toHaveBeenCalledWith({ dunning: { lateFee: { type: "percent", amount: 5 } } }));
   });
 
   it("restores the stored number when the type is put back, or on Cancel", async () => {
@@ -79,7 +82,7 @@ describe("late fees in settings", () => {
     page({ enabled: true, appliesFrom: 1, currency: "USD", maxTotal: 50 });
     type(/Maximum total fees/, "");
     fireEvent.click(saveButton()!);
-    await waitFor(() => expect(update).toHaveBeenCalledWith({ dunning: { lateFee: DEFAULT_TERMS } }));
+    await waitFor(() => expect(update).toHaveBeenCalledWith({ dunning: { lateFee: { maxTotal: null } } }));
   });
 
   it("shows amounts in the currency they were turned on in, and says so when the default has changed", () => {
@@ -93,14 +96,77 @@ describe("late fees in settings", () => {
     expect(screen.queryByText(/default currency is now/)).toBeNull();
     cleanup();
     page({ enabled: false, type: "flat", amount: 2000, currency: "INR" });
-    expect(screen.getByText(/were entered in INR\. Your default currency is now USD, so change them/)).toBeTruthy();
-    expect(screen.getByText(/^If you turn late fees on: Overdue invoices in USD are charged \$2000\.00/)).toBeTruthy();
+    expect(screen.getByText(/were entered in INR, and your default currency is now USD\. Enter them again in USD/)).toBeTruthy();
+    expect(screen.getByText("Late fees can be turned on once every amount is entered or confirmed in USD.")).toBeTruthy();
   });
 
   it("says beside the default currency that late-fee amounts do not follow it", () => {
     const hint = (lateFee: object) => render(<LateFeeCurrencyHint settings={{ ...DEFAULT_SETTINGS, dunning: { ...DEFAULT_SETTINGS.dunning, lateFee: { ...DEFAULT_SETTINGS.dunning.lateFee, ...lateFee } } }} />).container.textContent;
     expect(hint({ type: "flat", currency: "INR" })).toMatch(/stay in INR if you change this/);
     expect([hint({ type: "percent", currency: "INR" }), hint({ type: "flat" })]).toEqual(["", ""]);
+  });
+
+  describe("with amounts nobody confirmed in today's currency", () => {
+    /** The real merge and fee rules behind the page: flat 2,000 in rupees, fees off, default now USD. */
+    const live = (lateFee: object) => {
+      const state = { settings: { ...DEFAULT_SETTINGS, dunning: { ...DEFAULT_SETTINGS.dunning,
+        lateFee: { enabled: false, type: "flat", amount: 2000, graceDays: 5, recurring: "once", ...lateFee } } } as Settings };
+      const view = render(<DunningCard settings={state.settings} />);
+      update.mockImplementation(async (patch: SettingsPatch) => {
+        state.settings = mergeSettings(state.settings, patch, Date.UTC(2027, 0, 1));
+        view.rerender(<DunningCard settings={state.settings} />);
+      });
+      const dueDate = Date.UTC(2027, 1, 1);
+      const invoice: Invoice = { id: "i", clientId: "c", invoiceNumber: "S", status: "sent", issueDate: dueDate, dueDate, createdAt: 1, updatedAt: 1, currency: "USD", subtotal: 150, total: 150, lineItems: [] };
+      return {
+        total: () => settlePlan(invoice, state.settings, { now: dueDate + 8 * DAY, firstRunAt: 0, payment: "none" }).invoice.total,
+        lateFee: () => state.settings.dunning.lateFee,
+        agent: (change: object) => act(() => update({ dunning: { lateFee: change } })),
+      };
+    };
+    const confirm = () => screen.queryByRole("button", { name: "Use these amounts in USD" });
+    const disabled = () => (box() as HTMLButtonElement).disabled;
+
+    it.each([["in rupees", { currency: "INR" }], ["before currencies were recorded", {}]])("cannot be turned on by ticking the box when entered %s", async (_when, stored) => {
+      const workspace = live(stored);
+      fireEvent.click(box());
+      await act(async () => {});
+      expect([workspace.total(), disabled()]).toEqual([150, true]);
+      expect(screen.queryByText(/are charged \$2000\.00/)).toBeNull();
+      // Asking for exactly this amount in dollars is possible, but takes its own step.
+      fireEvent.click(confirm()!);
+      expect(screen.getByText(/^If you turn late fees on: Overdue invoices in USD are charged \$2000\.00/)).toBeTruthy();
+      expect(workspace.total()).toBe(150);
+      fireEvent.click(box());
+      await waitFor(() => expect(workspace.lateFee()).toMatchObject({ enabled: true, currency: "USD" }));
+    });
+
+    it.each([["in rupees", { currency: "INR" }], ["before currencies were recorded", {}]])("stay unconfirmed when only the grace days are saved, entered %s", async (_when, stored) => {
+      const workspace = live(stored);
+      type(/Grace period/, "4");
+      fireEvent.click(saveButton()!);
+      await waitFor(() => expect(workspace.lateFee().graceDays).toBe(4));
+      expect(update).toHaveBeenCalledWith({ dunning: { lateFee: { graceDays: 4 } } });
+      expect([workspace.lateFee().currency, disabled(), confirm() !== null]).toEqual([(stored as { currency?: string }).currency, true, true]);
+      await expect(workspace.agent({ enabled: true })).rejects.toThrow();
+      expect(workspace.total()).toBe(150);
+    });
+
+    it("can be turned on once every amount is entered again", async () => {
+      const workspace = live({ currency: "INR", maxTotal: 9000 });
+      type(/Amount \(USD\)/, "20");
+      expect(disabled()).toBe(true); // the maximum is still in rupees
+      type(/Maximum total fees/, "100");
+      expect([disabled(), confirm()]).toEqual([false, null]);
+      fireEvent.click(box());
+      await waitFor(() => expect(workspace.total()).toBe(170));
+      expect(workspace.lateFee()).toMatchObject({ currency: "USD", maxTotal: 100 });
+    });
+
+    it("says nothing about currency for a plain percentage", () => {
+      live({ type: "percent", amount: 5 });
+      expect([disabled(), confirm()]).toEqual([false, null]);
+    });
   });
 
   it("says when a change could not be saved, and keeps what was typed", async () => {
@@ -115,6 +181,10 @@ describe("late fees in settings", () => {
   it("cannot be turned on with a stored percentage that is taken for a mistake", () => {
     page({ enabled: true, type: "percent", amount: 2000 });
     expect((box() as HTMLButtonElement).disabled).toBe(true);
+    // It does not stop the other terms from being saved.
+    type(/Grace period/, "4");
+    fireEvent.click(saveButton()!);
+    expect(update).toHaveBeenCalledWith({ dunning: { lateFee: { graceDays: 4 } } });
   });
 
   it("previews what a run would do, with the reason for what it would skip", () => {

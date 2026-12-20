@@ -3319,7 +3319,7 @@
     "/dunning/run": {
       "post": {
         "summary": "Preview or record overdue reminders and late fees",
-        "description": "Records the reminders that are due and adds the late fee that is due to each overdue sent invoice. Sends no messages. Use dry_run=true for the same report without changes. Actual runs require explicit user approval. OAuth previews must use the query parameter to request only tally:read. Repeating a run is safe. A run charges at most the current period's fee, never a past month's, and leaves invoices with a recorded payment or an open checkout alone. Fees are charged only if late fees were turned on with { dunning: { lateFee: { enabled: true } } } since they began to work (GET /settings then shows lateFee.appliesFrom and lateFee.currency), and only if they fell due after that or after the last change to the terms. Flat amounts and the cap apply only to invoices in lateFee.currency, which a later change of the default currency does not move. Changing lateFee.type needs a new lateFee.amount in the same request, and a percentage above 50 is refused. Invoices with nothing owed are skipped. Leave invoiceIds out to check every invoice; an empty list is refused.",
+        "description": "Records the reminders that are due and adds the late fee that is due to each overdue sent invoice. Sends no messages. Use dry_run=true for the same report without changes. Actual runs require explicit user approval. OAuth previews must use the query parameter to request only tally:read. Repeating a run is safe. A run charges at most the current period's fee, never a past month's, and leaves invoices with a recorded payment or an open checkout alone. Fees are charged only if late fees were turned on with { dunning: { lateFee: { enabled: true } } }, and for amounts of money their currency, since they began to work (GET /settings then shows lateFee.appliesFrom and lateFee.currency), and only if they fell due after that or after the last change to the terms. Flat amounts and the cap apply only to invoices in lateFee.currency, which a later change of the default currency does not move. An amount recorded in no currency or another one than the default must be sent again with lateFee.currency before fees can be turned on. Changing lateFee.type needs a new lateFee.amount in the same request, and a percentage above 50 is refused. Invoices with nothing owed are skipped. Leave invoiceIds out to check every invoice; an empty list is refused.",
         "parameters": [
           {
             "$ref": "#/components/parameters/DryRun"
@@ -8284,6 +8284,9 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "currency": {
+                    "type": "string"
                   }
                 },
                 "additionalProperties": false

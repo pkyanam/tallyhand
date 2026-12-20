@@ -101,9 +101,11 @@ describe.each(BACKENDS)("settings on %s", (_name, open) => {
     const save = async (change: SettingsPatch) => (await provider.updateSettings(change)).dunning.lateFee.currency;
     const currency = (defaultCurrency: string) => ({ invoice: { defaultCurrency } });
     expect(await save({ ...currency("INR"), dunning: { lateFee: { type: "flat", amount: 2000 } } })).toBe("INR");
-    expect(await save({ dunning: { lateFee: { enabled: true, currency: "JPY" } as never } })).toBe("INR");
+    await expect(save({ dunning: { lateFee: { enabled: true, currency: "JPY" } } })).rejects.toThrow();
+    expect(await save({ dunning: { lateFee: { enabled: true } } })).toBe("INR");
     expect(await save(currency("USD"))).toBe("INR");
-    expect(await save({ ...currency("EUR"), dunning: { lateFee: { enabled: true, amount: 25 } } })).toBe("INR");
+    await expect(save({ ...currency("EUR"), dunning: { lateFee: { enabled: true, amount: 25 } } })).rejects.toThrow();
+    expect(await save(currency("EUR"))).toBe("INR");
     expect(await save({ dunning: { lateFee: { enabled: false } } })).toBe("INR");
     await expect(save({ dunning: { lateFee: { enabled: true } } })).rejects.toThrow();
     expect(await save({ dunning: { lateFee: { enabled: true, amount: 25 } } })).toBe("EUR");

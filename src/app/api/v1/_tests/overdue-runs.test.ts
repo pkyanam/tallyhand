@@ -279,6 +279,98 @@ describe.each(["convex", "sqlite"] as const)("overdue runs on %s", (kind) => {
     });
   });
 
+  describe("a late-fee amount nobody confirmed in today's currency", () => {
+    /** Flat 2,000 entered in rupees, fees off, default since changed to USD, and a $150 invoice. */
+    const stale = async () => {
+      await w.settings({ invoice: { defaultCurrency: "INR" } });
+      await w.fees({ amount: 2000 });
+      await w.settings({ dunning: { lateFee: { enabled: false } } });
+      await w.settings({ invoice: { defaultCurrency: "USD" } });
+      return w.sent(150, { currency: "USD" });
+    };
+    const charged = async (id: string) => { w.at(feeDue(5) + DAY); await w.run(); return total(id); };
+    const patch = (lateFee: object) => w.patchSettings({ dunning: { lateFee } });
+
+    it("is not confirmed by sending the same number again, as an older page does when the box is ticked", async () => {
+      const id = await stale();
+      const same = { enabled: true, type: "flat", amount: 2000, graceDays: 5, recurring: "once", maxTotal: null };
+      expect(await patch(same)).toMatchObject({ status: 400, message: expect.stringMatching(/entered in INR.*now USD.*"enabled":true together with "amount" in USD, with "currency":"USD"/) });
+      await expect(w.settings({ dunning: { lateFee: same } } as never)).rejects.toThrow();
+      expect(await charged(id)).toBe(150);
+    });
+
+    it("is not confirmed by saving other terms around it", async () => {
+      const id = await stale();
+      expect((await patch({ graceDays: 4 })).status).toBe(200);
+      expect((await patch({ type: "flat", amount: 2000, graceDays: 3, recurring: "once", maxTotal: null })).status).toBe(200);
+      expect((await w.provider.getSettings()).dunning.lateFee).toMatchObject({ graceDays: 3, currency: "INR" });
+      expect((await patch({ enabled: true })).status).toBe(400);
+      expect(await charged(id)).toBe(150);
+    });
+
+    it("is not confirmed when it was stored before currencies were recorded", async () => {
+      const id = await stale();
+      const settings = await w.provider.getSettings();
+      const lateFee = { ...settings.dunning.lateFee };
+      delete lateFee.currency;
+      await w.storeSettings({ ...settings, dunning: { ...settings.dunning, lateFee } });
+      for (const change of [{ enabled: true }, { enabled: true, amount: 2000 }])
+        expect(await patch(change)).toMatchObject({ status: 400, message: expect.stringMatching(/not recorded.*"amount" in USD, with "currency":"USD"/) });
+      expect((await patch({ graceDays: 4 })).status).toBe(200);
+      expect((await patch({ enabled: true })).status).toBe(400);
+      expect(await charged(id)).toBe(150);
+    });
+
+    it("is confirmed by naming today's currency with every amount, or by entering new ones", async () => {
+      const id = await stale();
+      expect((await patch({ enabled: true, currency: "USD" })).status).toBe(400); // which amount?
+      expect((await patch({ enabled: true, amount: 2000, currency: "INR" })).status).toBe(400); // a tab that still shows INR
+      expect((await patch({ enabled: true, amount: 25, currency: "JPY" })).status).toBe(400);
+      expect((await patch({ enabled: true, amount: 20, currency: "usd" })).status).toBe(200);
+      expect(await charged(id)).toBe(170);
+    });
+
+    it("is confirmed by a new number alone, since it was chosen under today's default", async () => {
+      const id = await stale();
+      expect((await patch({ enabled: true, amount: 30 })).status).toBe(200);
+      expect(await charged(id)).toBe(180);
+    });
+
+    it("needs its currency while fees are on in another one", async () => {
+      await w.fees({ amount: 25 });
+      await w.settings({ invoice: { defaultCurrency: "INR" } });
+      const usd = await w.sent(150, { currency: "USD" }), inr = await w.sent(9000, { currency: "INR" });
+      expect(await patch({ amount: 2000 })).toMatchObject({ status: 400, message: expect.stringMatching(/in USD.*now INR/) });
+      expect((await patch({ amount: 30, currency: "USD" })).status).toBe(200); // a new amount, still dollars
+      expect((await patch({ graceDays: 4 })).status).toBe(200);
+      expect((await w.provider.getSettings()).dunning.lateFee).toMatchObject({ amount: 30, currency: "USD" });
+      expect((await patch({ amount: 2000, currency: "INR" })).status).toBe(200); // moved, for later fees only
+      w.at(feeDue(5) + DAY); await w.run();
+      expect([await total(usd), await total(inr)]).toEqual([150, 11_000]);
+    });
+
+    it("never stops fees from being turned off, or other settings from being saved", async () => {
+      const id = await stale();
+      const { lateFee } = (await w.provider.getSettings()).dunning;
+      for (const change of [{ enabled: false }, { enabled: false, amount: 2000 }, { enabled: false, amount: 7, currency: "JPY" }, { maxTotal: 10 }, { maxTotal: null }])
+        expect((await patch(change)).status, JSON.stringify(change)).toBe(200);
+      expect((await w.patchSettings({ dunning: { reminderDays: [3] }, tax: { setAsidePercent: 0.2 } })).status).toBe(200);
+      expect(lateFee.enabled).toBe(false);
+      expect(await charged(id)).toBe(150);
+    });
+
+    it("can be read and written back unchanged while fees are off", async () => {
+      await stale();
+      const { dunning } = await w.provider.getSettings();
+      expect((await w.patchSettings({ dunning: { ...dunning, reminderDays: [10] } })).status).toBe(200);
+      expect((await w.provider.getSettings()).dunning).toEqual({ ...dunning, reminderDays: [10] });
+      // While fees are on there is one more field, and the refusal says what to do about it.
+      await patch({ enabled: true, amount: 20 });
+      const on = (await w.provider.getSettings()).dunning;
+      expect(await w.patchSettings({ dunning: on })).toMatchObject({ status: 400, message: expect.stringMatching(/appliesFrom is set by Tallyhand.*leave it out/i) });
+    });
+  });
+
   describe("a default currency changed while late fees are off", () => {
     it("needs the amounts again before fees can be turned on", async () => {
       await w.settings({ invoice: { defaultCurrency: "INR" } });
@@ -336,9 +428,8 @@ describe.each(["convex", "sqlite"] as const)("overdue runs on %s", (kind) => {
 
     it("already stored is not charged, and the run says so", async () => {
       await w.fees({ type: "percent", amount: 5 });
-      const settings = await w.provider.getSettings(), data = { ...settings, dunning: { ...settings.dunning, lateFee: { ...settings.dunning.lateFee, amount: 2000 } } };
-      if (w.convex) await w.convex.run(async (ctx) => { const row = (await ctx.db.query("settings").first())!; await ctx.db.patch(row._id, { data }); });
-      else (w.provider as unknown as { db: { prepare(sql: string): { run(...a: unknown[]): void } } }).db.prepare("UPDATE settings SET data = ?").run(JSON.stringify(data));
+      const settings = await w.provider.getSettings();
+      await w.storeSettings({ ...settings, dunning: { ...settings.dunning, lateFee: { ...settings.dunning.lateFee, amount: 2000 } } });
       const id = await w.sent(150);
       w.at(feeDue(5) + DAY);
       expect(reasons(await w.run(), id)).toContain("rate_too_high");
@@ -507,8 +598,9 @@ describe.each(["convex", "sqlite"] as const)("overdue runs on %s", (kind) => {
       await w.settings({ invoice: { defaultCurrency: "USD" } });
       for (const month of [1, 2, 3]) { w.at(feeDue(5) + month * 30 * DAY); await w.run(); }
       expect(await total(id)).toBe(100);
-      // Editing the amount says nothing about the currency, so it does not move it either.
-      await w.settings({ dunning: { lateFee: { amount: 2600, enabled: true } } });
+      // A new amount must say which currency it is in.
+      await expect(w.settings({ dunning: { lateFee: { amount: 2600 } } })).rejects.toThrow();
+      await w.settings({ dunning: { lateFee: { amount: 2600, currency: "JPY" } } });
       w.at(feeDue(5) + 120 * DAY); await w.run();
       expect(await total(id)).toBe(100);
     });

@@ -12,7 +12,7 @@ import { convexTest } from "convex-test";
 import { makeFunctionReference } from "convex/server";
 import { vi } from "vitest";
 import schema from "../../../../../convex/schema";
-import type { Invoice } from "@/core/entities";
+import type { Invoice, Settings } from "@/core/entities";
 import type { FinancialStore } from "@/core/financial/store";
 import type { PaymentAttempt } from "@/core/financial/types";
 import { snapshotInvoice } from "@/core/financial/snapshot";
@@ -76,6 +76,12 @@ export async function openWorkspace(kind: "convex" | "sqlite") {
     provider, store, convex,
     at: (ms: number) => { vi.setSystemTime(ms); },
     settings: (patch: SettingsPatch) => provider.updateSettings(patch),
+    /** Replace the stored settings as they are, the way an earlier version may have left them. */
+    async storeSettings(data: Settings) {
+      await provider.updateSettings({}); // make sure there is a record
+      if (convex) await convex.run(async (ctx) => { const row = (await ctx.db.query("settings").first())!; await ctx.db.patch(row._id, { data }); });
+      else (provider as unknown as { db: { prepare(sql: string): { run(...a: unknown[]): void } } }).db.prepare("UPDATE settings SET data = ?").run(JSON.stringify(data));
+    },
     /** Save settings through the API. */
     async patchSettings(patch: object, query = "") {
       const { status, body } = await readJson(await settingsRoute(makeRequest(`/api/v1/settings${query}`, { method: "PATCH", body: jsonBody(patch) })));

@@ -7,15 +7,19 @@ export const dunningSettingsSchema = z
     reminderDays: z.array(z.number().int().nonnegative()).optional(),
     escalatingTone: z.boolean().optional(),
     lateFee: z
-      .object({
+      .strictObject({
         enabled: z.boolean().optional(),
         type: z.enum(["flat", "percent"]).optional(),
         amount: z.number().nonnegative().optional(),
         graceDays: z.number().int().nonnegative().optional(),
         recurring: z.enum(["once", "monthly"]).optional(),
         maxTotal: z.number().nonnegative().nullable().optional(), // null = no cap
+        currency: z.string().optional(), // what the amounts sent with it are in
+      }, {
+        error: (issue) => issue.code === "unrecognized_keys" && (issue as unknown as { keys: string[] }).keys.includes("appliesFrom")
+          ? "appliesFrom is set by Tallyhand and cannot be sent. Leave it out, and send only the late-fee fields you change"
+          : undefined,
       })
-      .strict()
       .optional(),
   })
   .strict()

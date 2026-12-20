@@ -65,7 +65,7 @@ export function badRequest(message: string, details?: unknown): Response {
     if (!Array.isArray(issue.path) || typeof issue.code !== "string") return [issue];
     const path = issue.path.map(String);
     const keys = issue.code === "unrecognized_keys" && Array.isArray(issue.keys) ? issue.keys : [undefined];
-    return keys.map((key: unknown) => ({ code: issue.code ?? "invalid_value", field: [...path, ...(typeof key === "string" ? [key] : [])].join("."), reason: typeof key === "string" ? "Unsupported field" : issue.message, ...(issue.expected ? { expected: issue.expected } : {}) }));
+    return keys.map((key: unknown) => ({ code: issue.code ?? "invalid_value", field: [...path, ...(typeof key === "string" ? [key] : [])].join("."), reason: typeof key === "string" && /^Unrecognized key/.test(issue.message) ? "Unsupported field" : issue.message, ...(issue.expected ? { expected: issue.expected } : {}) }));
   });
   else if (details !== undefined) error.details = details;
   // Messages that end a sentence already say what is wrong.
