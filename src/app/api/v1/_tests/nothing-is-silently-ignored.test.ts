@@ -217,3 +217,25 @@ describe("over MCP", () => {
     expect((await api.getTask(task.id)).data).toEqual(task);
   });
 });
+
+describe("workspace operations offered over MCP", () => {
+  it("all lead to a real route", async () => {
+    const { AGENT_OPERATIONS } = await import("@/server/agent-operations");
+    const offered = AGENT_OPERATIONS.filter((o) => o.authentication === "workspace" && o.requiredScope.startsWith("tally:"));
+    expect(offered.length).toBeGreaterThan(70);
+    const missing: string[] = [];
+    for (const { method, path } of offered) {
+      const response = await dispatchWorkspaceApi(`http://localhost${path.replace(/\{\w+\}/g, "missing")}`, { method });
+      if (response.status === 405 || (await response.text()).includes("Unsupported workspace API route")) missing.push(`${method} ${path}`);
+    }
+    expect(missing).toEqual([]);
+  });
+
+  it("says that a private invoice's PDF address needs the same credentials", async () => {
+    const { clientId } = await seed();
+    const { data: invoice } = await draft(clientId, [{ description: "Work", quantity: 1, rate: 1 }]);
+    const server = new TallyhandClient({ baseUrl: "http://localhost", token: TEST_TOKEN, fetcher: dispatchWorkspaceApi });
+    const pdf = await server.requestWorkspaceOperation({ method: "GET", path: `/api/v1/invoices/${invoice.id}/pdf` });
+    expect(pdf).toMatchObject({ contentType: "application/pdf", downloadUrl: `http://localhost/api/v1/invoices/${invoice.id}/pdf`, requiresAuthorization: true });
+  });
+});

@@ -208,7 +208,8 @@ export class TallyhandClient {
     const headersReceived = performance.now();
     if (res.ok && res.headers.get("content-type")?.split(";")[0].trim() === "application/pdf") {
       await res.body?.cancel();
-      return { contentType: "application/pdf", downloadUrl: url.toString() };
+      // Not a public link: the address answers only to the same credentials.
+      return { contentType: "application/pdf", downloadUrl: url.toString(), requiresAuthorization: true };
     }
     const text = await res.text();
     if (this.timing) console.error(JSON.stringify({ timing: { method, path, status: res.status,
