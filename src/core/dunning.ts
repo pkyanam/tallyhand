@@ -161,12 +161,23 @@ export function firstLateFeeAt(dueDate: number, graceDays: number): number {
   return dueDate + dayOver + graceDays * MS_PER_DAY;
 }
 
-/** What a percentage is taken of: the invoice without the late fees already on it. */
+/**
+ * What a percentage is taken of: the invoice without the late fees already on it.
+ * A fee line the customer reworded is found by its recorded amount. A line that
+ * only looks like one makes the next fee smaller, never larger.
+ */
 function totalBeforeLateFees(invoice: Invoice): number {
-  const fees = invoice.lineItems
-    .filter((line) => line.sourceType === "manual" && line.description.startsWith(LATE_FEE_LABEL))
-    .reduce((sum, line) => sum + line.amount, 0);
-  return Math.max(0, invoice.total - fees);
+  const recorded = (invoice.lateFeeApplications ?? []).map((fee) => fee.amount);
+  const manual = invoice.lineItems.filter((line) => line.sourceType === "manual" || line.sourceType === undefined);
+  const labelled = manual.filter((line) => line.description.startsWith(LATE_FEE_LABEL));
+  const take = (amount: number) => {
+    const at = recorded.indexOf(amount);
+    if (at >= 0) recorded.splice(at, 1);
+    return at >= 0;
+  };
+  labelled.forEach((line) => take(line.amount));
+  const reworded = manual.filter((line) => !labelled.includes(line) && take(line.amount));
+  return Math.max(0, invoice.total - [...labelled, ...reworded].reduce((sum, line) => sum + line.amount, 0));
 }
 
 /** The late fee due right now, or why there is none. */

@@ -236,6 +236,21 @@ describe.each(["convex", "sqlite"] as const)("overdue runs on %s", (kind) => {
     });
   });
 
+  describe("a late-fee line the customer reworded", () => {
+    it("is still not part of what a percentage is taken of", async () => {
+      await w.fees({ type: "percent", amount: 10, recurring: "monthly" });
+      const id = await w.sent(100);
+      w.at(feeDue(5)); await w.run();
+      const { lineItems } = await w.invoice(id);
+      await w.provider.updateInvoice(id, { status: "draft" });
+      // Sent back by an agent, so the line also gets a new id.
+      await w.provider.updateInvoice(id, { lineItems: [lineItems[0], { ...lineItems[1], id: "new", description: "Late payment charge" }], subtotal: 110, total: 110 });
+      await w.provider.markInvoiceSent(await w.invoice(id));
+      w.at(feeDue(5) + 31 * DAY); await w.run();
+      expect(await total(id)).toBe(120);
+    });
+  });
+
   describe("an invoice on which nothing is owed", () => {
     const line = (amount: number) => ({ id: "li", description: "Free work", quantity: 1, rate: amount, amount, sourceType: "manual" as const });
     /** Stored directly: the API refuses negative lines, but an imported or older record can have one. */
