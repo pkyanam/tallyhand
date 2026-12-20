@@ -9,9 +9,14 @@ import { getServerProvider } from "@/server/provider";
 import { getShareDeps } from "@/lib/share/server-deps";
 import { runSchedule } from "@/server/scheduler";
 vi.mock("../../_lib/sync-auth", () => ({ requireApiOrSession: vi.fn(async () => null) }));
+vi.mock("@/server/auth", async (original) => ({ ...(await original<object>()), requireApiToken: vi.fn(async () => null) }));
 vi.mock("../../_lib/idempotency", () => ({ withIdempotency: (_req: Request, fn: () => Promise<Response>) => fn() }));
 vi.mock("@/lib/share/server-deps", () => ({ getShareDeps: vi.fn() }));
 vi.mock("@/server/provider", async (original) => ({ ...(await original<object>()), getServerProvider: vi.fn() }));
+import { POST as shareRoute } from "../[id]/share/route";
+import { POST as shareLinks } from "../../share-links/route";
+import { GET as readInvoice } from "../[id]/route";
+import { makeRequest } from "../../_tests/helpers";
 import { api, draft, seed, seedTask, T0, taskLine } from "../../_tests/billing-fixture";
 
 const modules = import.meta.glob("../../../../../../convex/**/*.{ts,js}");
@@ -81,5 +86,29 @@ describe("public links", () => {
     const { data: inv } = await draft(clientId, []);
     const shared = (await api.patchInvoice(inv.id, { cloudLinkEnabled: true })).data as unknown as Shared;
     expect(shared.shareUrl).toMatch(/^https:/);
+  });
+
+  it("never changes an invoice's status, whichever way the link is made (field report F3)", async () => {
+    const { clientId, projectId } = await seed();
+    const task = await seedTask(projectId);
+    const { data: inv } = await draft(clientId, [taskLine(task.id)]);
+    const at = { params: { id: inv.id } };
+    const post = (body: object) => makeRequest("/api/v1/x", { method: "POST", body: JSON.stringify(body) });
+    const ways: [string, () => Promise<{ status: number }>][] = [
+      ["create_share_link", () => shareLinks(post({ type: "invoice", target: { invoiceId: inv.id }, confirmPublicSharing: true }))],
+      ["share panel on", () => shareRoute(post({ enabled: true }), at)],
+      ["share panel off", () => shareRoute(post({ enabled: false }), at)],
+      ["share panel on again", () => shareRoute(post({ enabled: true }), at)],
+      ["update_invoice", () => api.patchInvoice(inv.id, { cloudLinkEnabled: true })],
+      ["update_invoice off", () => api.patchInvoice(inv.id, { cloudLinkEnabled: false })],
+      ["reading it", () => readInvoice(makeRequest("/api/v1/x"), at)],
+    ];
+    for (const [name, share] of ways) {
+      expect([200, 201], name).toContain((await share()).status);
+      expect((await provider.getInvoice(inv.id))!.status, name).toBe("draft");
+      expect((await provider.getTask(task.id))!.isBilled, name).toBe(false);
+    }
+    await api.patchInvoice(inv.id, { cloudLinkEnabled: true });
+    expect((await api.send(inv.id)).data.status).toBe("sent"); // only this does
   });
 });
