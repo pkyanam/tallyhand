@@ -95,7 +95,7 @@ Set `TALLYHAND_API_TOKEN` + `TALLYHAND_HOSTED_CLI_USER_ID`. Clients send
   acceptable for single-user books, not for high-contention writers.
 - **convex** — `convex/schema.ts` + functions in `convex/tally.ts`
   (called via string paths like `tally:clientsList` — no codegen import on
-  the Next side). Deploy with `npx convex dev`, set `CONVEX_URL`. Every
+  the Next side). Deploy with `npm run convex -- dev`, set `CONVEX_URL`. Every
   function takes `userId` and scopes by it.
 
 ## Encrypted cloud sync (E2E)

@@ -26,7 +26,7 @@ export function ClerkAuthProvider({
   convexUrl?: string;
   admissionEnabled?: boolean;
 }) {
-  return <ClerkProvider publishableKey={publishableKey}>
+  return <ClerkProvider publishableKey={publishableKey} telemetry={false}>
     {convexUrl ? <ConvexRealtimeProvider url={convexUrl} admissionEnabled={admissionEnabled}>{children}</ConvexRealtimeProvider> : children}
   </ClerkProvider>;
 }

@@ -27,6 +27,10 @@ on:
   push:
     tags: ["v*"]
 
+env:
+  # Stops Bun uploading crash reports while it compiles the binaries.
+  DO_NOT_TRACK: "1"
+
 jobs:
   build:
     name: build ${{ matrix.target }}

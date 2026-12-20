@@ -49,7 +49,7 @@ Audit of this branch against Vercel Hobby serverless constraints:
 
 - A [Vercel](https://vercel.com) account (Hobby plan is fine).
 - The repo connected to Vercel via GitHub (`pkyanam/tallyhand`), or the
-  Vercel CLI (`npx vercel`).
+  Vercel CLI (`VERCEL_TELEMETRY_DISABLED=1 npx vercel`).
 - Accounts (all free): [Neon](https://neon.tech),
   [Clerk](https://dashboard.clerk.com), [Cloudflare](https://dash.cloudflare.com)
   (for R2, optional), [Stripe](https://dashboard.stripe.com) (test mode, optional).
@@ -195,7 +195,7 @@ CLI/MCP/API access.
 **CLI:**
 
 ```bash
-npx vercel --prod
+VERCEL_TELEMETRY_DISABLED=1 npx vercel --prod
 ```
 
 ## 9. Post-deploy verification

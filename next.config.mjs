@@ -1,6 +1,13 @@
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
+
+// Vendor telemetry is off for everyone who runs this repository: dev, build,
+// start, CI, Docker and Vercel all load this file before anything is sent.
+process.env.NEXT_TELEMETRY_DISABLED = "1";
+process.env.CLERK_TELEMETRY_DISABLED = "1";
+process.env.NEXT_PUBLIC_CLERK_TELEMETRY_DISABLED = "1";
+
 const withPWA = require("next-pwa")({
   dest: "public",
   register: true,
@@ -17,6 +24,9 @@ const withPWA = require("next-pwa")({
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  // Compiled into the app as well, because Vercel does not load this file when
+  // it serves a request. (NEXT_PUBLIC_ variables are always compiled in.)
+  env: { CLERK_TELEMETRY_DISABLED: "1" },
   async redirects() {
     const { version } = require("./plugins/tallyhand/plugin.json");
     return [{ source: "/plugins/tallyhand.zip", destination: `/plugins/tallyhand-${version}.zip`, permanent: false }];

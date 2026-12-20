@@ -27,7 +27,7 @@ links signed with the old value.
 ## Deployment order
 
 1. Install dependencies with `npm ci` and sign in to the Convex CLI. Select or
-   create your own Convex development project with `npx convex dev`.
+   create your own Convex development project with `npm run convex -- dev`.
 2. In Clerk, create a JWT template using the Convex preset, named `convex`,
    with audience `convex`. Set its issuer URL on the Convex deployment.
    If you enable direct native writes, add a `role` claim sourced from trusted
@@ -36,8 +36,8 @@ links signed with the old value.
 3. Configure the matching private server bridge secret on Next.js and Convex.
    The bridge supports existing authenticated REST/CLI requests and signed
    public share links. It is never included in browser subscriptions.
-4. Deploy functions to development using `npx convex dev --once`. For a
-   production backend use `npx convex deploy` after configuring its environment.
+4. Deploy functions to development using `npm run convex -- dev --once`. For a
+   production backend use `npm run convex -- deploy` after configuring its environment.
 5. Build and deploy the Next.js application to your chosen host. On Vercel,
    start with a preview configured for the development backend. The app passes
    its public Convex URL to the Clerk realtime provider at runtime.

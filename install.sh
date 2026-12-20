@@ -334,7 +334,7 @@ docker compose version >/dev/null 2>&1 || die "docker compose v2 is required"
 
 choose STORAGE "Storage backend:" \
   "Postgres via Docker Compose (recommended)" \
-  "Convex (external — you run \`npx convex dev\` yourself)"
+  "Convex (external — you run \`npm run convex -- dev\` yourself)"
 
 choose AUTH "Authentication:" \
   "Clerk (recommended hosted pick)" \
@@ -390,7 +390,7 @@ STORAGE_ENV=postgres
 CONVEX_URL_VAL=""
 if [[ "$STORAGE" == Convex* ]]; then
   STORAGE_ENV=convex
-  ask CONVEX_URL_VAL "CONVEX_URL (from \`npx convex dev\`)" "$(env_value CONVEX_URL)"
+  ask CONVEX_URL_VAL "CONVEX_URL (from \`npm run convex -- dev\`)" "$(env_value CONVEX_URL)"
   [ -z "$CONVEX_URL_VAL" ] && die "CONVEX_URL is required for Convex storage."
   TALLY_CONVEX_SERVER_SECRET="$(env_value TALLY_CONVEX_SERVER_SECRET)"
   info "Enter the server bridge secret configured on your Convex deployment."

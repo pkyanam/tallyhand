@@ -820,6 +820,20 @@ export function shouldAutoRun(argv1: string | undefined): boolean {
   return launchedAsScript || launchedAsBinary;
 }
 
+/**
+ * The released binaries embed Bun, which uploads a crash report to bun.report
+ * on macOS unless DO_NOT_TRACK is set when the process starts. Setting it later
+ * has no effect, so replace this process with itself, once, with it set.
+ * Windows cannot replace a process; there it stays the user's setting.
+ */
+function disableBunCrashUpload(): void {
+  if (!process.versions.bun || process.platform !== "darwin" || process.env.DO_NOT_TRACK !== undefined) return;
+  const env = { ...process.env, DO_NOT_TRACK: "1" };
+  const { execve } = process as NodeJS.Process & { execve?: (file: string, args: string[], env: NodeJS.ProcessEnv) => never };
+  try { execve?.call(process, process.execPath, [process.execPath, ...process.argv.slice(2)], env); } catch { /* keep running without it */ }
+}
+
 if (shouldAutoRun(process.argv[1])) {
+  disableBunCrashUpload();
   buildProgram().parseAsync(process.argv).catch(error => fail(error, process.argv.includes("--json")));
 }
