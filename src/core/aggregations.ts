@@ -1,5 +1,6 @@
 import type { Client, Expense, Invoice, Project, Task } from "@/core/entities";
 import { heldEntries, isRunning } from "@/core/billable-work";
+import { addLocalDays } from "@/core/datetime";
 import { priceTask, sumMoney } from "@/core/pricing";
 import type { RateCard } from "@/core/rate-cards";
 
@@ -84,13 +85,11 @@ export function recentEntries(tasks: Task[], limit = 10): Task[] {
   return top;
 }
 
-const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
-
 export function tasksInWeekRange(
   tasks: Task[],
   weekStartMs: number,
 ): Task[] {
-  const weekEndMs = weekStartMs + WEEK_MS;
+  const weekEndMs = addLocalDays(weekStartMs, 7);
   return tasks.filter(
     (t) => t.startAt >= weekStartMs && t.startAt < weekEndMs,
   );
@@ -100,7 +99,7 @@ export function expensesInWeekRange(
   expenses: Expense[],
   weekStartMs: number,
 ): Expense[] {
-  const weekEndMs = weekStartMs + WEEK_MS;
+  const weekEndMs = addLocalDays(weekStartMs, 7);
   return expenses.filter(
     (e) => e.date >= weekStartMs && e.date < weekEndMs,
   );
@@ -185,7 +184,7 @@ export function weeklyReckoningSummary(
   invoices: Invoice[] = [],
 ): WeeklyReckoningSummary {
   const weekStartMs = startOfWeekMonday(now);
-  const weekEndMs = weekStartMs + WEEK_MS;
+  const weekEndMs = addLocalDays(weekStartMs, 7);
   const inWeekTasks = tasksInWeekRange(tasks, weekStartMs);
   const trackedWeekMinutes = inWeekTasks.reduce(
     (a, t) => a + t.durationMinutes,

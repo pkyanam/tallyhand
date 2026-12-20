@@ -17,8 +17,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { startOfWeekMonday, tasksInWeekRange } from "@/lib/aggregations";
 import { clientRepo, projectRepo, rateCardRepo, taskRepo } from "@/lib/db/repos";
 import type { Client, Project, Task } from "@/lib/db/types";
-import { fromLocalInputValue, toLocalInputValue } from "@/lib/datetime";
-import { DAY_MS, summarizeWeekTasks, tasksForDay, weekDays } from "@/lib/timesheet";
+import { addLocalDays, fromLocalInputValue, toLocalInputValue } from "@/lib/datetime";
+import { summarizeWeekTasks, tasksForDay, weekDays } from "@/lib/timesheet";
 import { formatCurrency, formatDuration } from "@/lib/utils";
 
 type TaskDraft = {
@@ -54,7 +54,7 @@ function sameDraft(a: TaskDraft, b: TaskDraft): boolean {
 
 function formatWeekRangeLabel(weekStartMs: number): string {
   const start = new Date(weekStartMs);
-  const end = new Date(weekStartMs + 6 * DAY_MS);
+  const end = new Date(addLocalDays(weekStartMs, 6));
   const startLabel = start.toLocaleDateString(undefined, {
     month: "short",
     day: "numeric",
@@ -134,7 +134,7 @@ export function TimesheetContent() {
 
   const jumpWeek = (offset: number) => {
     startNavigation(() => {
-      setWeekStartMs((current) => current + offset * 7 * DAY_MS);
+      setWeekStartMs((current) => addLocalDays(current, offset * 7));
     });
   };
 

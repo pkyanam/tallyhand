@@ -45,3 +45,13 @@ export function fromDateInputValue(value: string): number | null {
   const ms = new Date(y, mo - 1, d).getTime();
   return Number.isFinite(ms) ? ms : null;
 }
+
+/**
+ * Move `ts` by whole calendar days, keeping the local time of day. Days last
+ * 23 or 25 hours when clocks change, so never add multiples of 24 hours.
+ */
+export function addLocalDays(ts: number, days: number): number {
+  const d = new Date(ts);
+  d.setDate(d.getDate() + days);
+  return d.getTime();
+}

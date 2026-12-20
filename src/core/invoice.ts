@@ -1,3 +1,4 @@
+import { addLocalDays } from "@/core/datetime";
 import { newId } from "@/core/id";
 import type {
   Client,
@@ -37,10 +38,9 @@ export function sumLineItems(items: InvoiceLineItem[]): number {
   return sumMoney(items.map((it) => it.amount ?? 0));
 }
 
-const MS_PER_DAY = 86_400_000;
-
+/** `termsDays` calendar days after the issue date, at the same local time. */
 export function computeDueDate(issueDate: number, termsDays: number): number {
-  return issueDate + termsDays * MS_PER_DAY;
+  return addLocalDays(issueDate, termsDays);
 }
 
 export function formatInvoiceNumber(prefix: string, next: number): string {

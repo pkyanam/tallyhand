@@ -1,19 +1,18 @@
 import type { Client, Project, Task } from "@/core/entities";
 import { isRunning } from "@/core/billable-work";
+import { addLocalDays } from "@/core/datetime";
 import { priceTask, sumMoney } from "@/core/pricing";
 import type { RateCard } from "@/core/rate-cards";
 
-export const DAY_MS = 24 * 60 * 60 * 1000;
-
 export function tasksForDay(tasks: Task[], dayStartMs: number): Task[] {
-  const dayEndMs = dayStartMs + DAY_MS;
+  const dayEndMs = addLocalDays(dayStartMs, 1);
   return tasks
     .filter((task) => task.startAt >= dayStartMs && task.startAt < dayEndMs)
     .sort((a, b) => a.startAt - b.startAt);
 }
 
 export function weekDays(weekStartMs: number): number[] {
-  return Array.from({ length: 7 }, (_, index) => weekStartMs + index * DAY_MS);
+  return Array.from({ length: 7 }, (_, index) => addLocalDays(weekStartMs, index));
 }
 
 export type WeeklyTimesheetSummary = {

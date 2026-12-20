@@ -32,6 +32,7 @@ import {
   projectRepo,
   taskRepo,
 } from "@/lib/db/repos";
+import { addLocalDays } from "@/lib/datetime";
 import type { Client, Expense, Project, Task } from "@/lib/db/types";
 import { startOfWeekMonday } from "@/lib/aggregations";
 import {
@@ -384,7 +385,7 @@ export function LedgerContent() {
 
   const presetThisWeek = () => {
     const ws = startOfWeekMonday(new Date());
-    const we = ws + 6 * 86_400_000;
+    const we = addLocalDays(ws, 6);
     setParams({
       from: toYmd(new Date(ws)),
       to: toYmd(new Date(we)),
