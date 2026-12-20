@@ -644,7 +644,7 @@ async function doSync(): Promise<SyncResult> {
  * `updatedAt` is newer than our last push AND the payload differs from
  * local. (Called with tombstone suppression active.)
  */
-async function applyRemoteSettings(
+export async function applyRemoteSettings(
   _key: CryptoKey,
   snapshots: RemoteSnapshot[],
   userId: string,
