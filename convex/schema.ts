@@ -151,6 +151,12 @@ export default defineSchema({
     qrDescription: v.optional(v.string()),
     amountInWords: v.optional(v.boolean()),
     template: v.optional(v.string()),
+    // What reminder runs have done to this invoice. Optional: rows written before
+    // runs worked here have none. Same shapes as `invoiceCreateSchema`. Do not
+    // remove these from the schema once a run has saved one: rows would be refused.
+    reminderLog: v.optional(v.array(v.object({ reminderDay: v.number(), sentAt: v.number() }))),
+    lateFeeApplications: v.optional(v.array(v.object({ appliedAt: v.number(), amount: v.number() }))),
+    overdueNotifiedAt: v.optional(v.number()),
     ...timestamps,
   })
     .index("by_user", ["userId"])
