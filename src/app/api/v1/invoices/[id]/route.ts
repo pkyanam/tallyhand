@@ -5,7 +5,8 @@ import { badRequest, noContent, notFound, ok } from "@/server/http";
 import { withIdempotency } from "../../_lib/idempotency";
 import { invoicePatchSchema } from "@/server/validation";
 import { withInvoiceLinks } from "@/server/invoice-links";
-import { computeExpenseLineAmount, computeLineAmount, invoiceTotals } from "@/core/invoice";
+import { invoiceTotals } from "@/core/invoice";
+import { priceLine } from "@/core/pricing";
 import { newId } from "@/core/id";
 import type { Invoice, InvoiceLineItem } from "@/core/entities";
 import { deleteDraftInvoice, updateInvoiceWithinLock } from "@/core/billing-workflows";
@@ -64,7 +65,7 @@ async function PATCHHandler(
         description: li.description,
         quantity: li.quantity,
         rate: li.rate,
-        amount: li.amount ?? (li.sourceType === "expense" ? computeExpenseLineAmount(li.rate, li.quantity, li.markupPercent) : computeLineAmount(li.quantity, li.rate)),
+        amount: li.amount ?? priceLine(li),
         ...(li.markupPercent != null ? { markupPercent: li.markupPercent } : {}),
         sourceType: li.sourceType ?? "manual",
         ...(li.sourceId ? { sourceId: li.sourceId } : {}),

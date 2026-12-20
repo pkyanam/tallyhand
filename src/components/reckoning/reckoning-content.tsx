@@ -17,7 +17,9 @@ import { ManualEntryDialog } from "@/components/app/manual-entry-dialog";
 import {
   clientRepo,
   expenseRepo,
+  invoiceRepo,
   projectRepo,
+  rateCardRepo,
   settingsRepo,
   taskRepo,
 } from "@/lib/db/repos";
@@ -45,6 +47,8 @@ export function ReckoningContent() {
   const expenses = useLiveQuery(() => expenseRepo.list(), []);
   const projects = useLiveQuery(() => projectRepo.list(), []);
   const clients = useLiveQuery(() => clientRepo.list(true), []);
+  const rateCards = useLiveQuery(() => rateCardRepo.list(), []);
+  const invoices = useLiveQuery(() => invoiceRepo.list(), []);
   const settings = useLiveQuery(() => settingsRepo.read(), []);
 
   React.useEffect(() => {
@@ -54,9 +58,9 @@ export function ReckoningContent() {
   const now = React.useMemo(() => new Date(), []);
 
   const summary = React.useMemo(() => {
-    if (!tasks || !expenses || !projects || !clients) return null;
-    return weeklyReckoningSummary(now, tasks, expenses, projects, clients);
-  }, [tasks, expenses, projects, clients, now]);
+    if (!tasks || !expenses || !projects || !clients || !rateCards || !invoices) return null;
+    return weeklyReckoningSummary(now, tasks, expenses, projects, clients, rateCards, invoices);
+  }, [tasks, expenses, projects, clients, rateCards, invoices, now]);
 
   const gaps = React.useMemo(() => {
     if (!tasks) return [];
@@ -78,8 +82,8 @@ export function ReckoningContent() {
 
   const pushInvoiceForClient = (clientId: string) => {
     if (!tasks || !expenses || !projects) return;
-    const tIds = unbilledTaskIdsForClient(clientId, tasks, projects);
-    const eIds = unbilledExpenseIdsForClient(clientId, expenses, projects);
+    const tIds = unbilledTaskIdsForClient(clientId, tasks, projects, invoices ?? []);
+    const eIds = unbilledExpenseIdsForClient(clientId, expenses, projects, invoices ?? []);
     const q = new URLSearchParams();
     if (tIds.length) q.set("tasks", tIds.join(","));
     if (eIds.length) q.set("expenses", eIds.join(","));

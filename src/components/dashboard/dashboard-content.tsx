@@ -5,9 +5,10 @@ import { ArrowDown, ArrowRight, ArrowUp, Clock3, DollarSign, FileText, Users, Mo
 import { useLiveQuery } from "@/lib/data/use-live-query";
 import { Card } from "@/components/ui/card";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { clientRepo, invoiceRepo, projectRepo, recurringScheduleRepo, taskRepo } from "@/lib/db/repos";
+import { clientRepo, invoiceRepo, projectRepo, rateCardRepo, recurringScheduleRepo, taskRepo } from "@/lib/db/repos";
 import { startOfWeekMonday, recentEntries } from "@/core/aggregations";
 import { summarizeProjects } from "@/core/project-summary";
+import { sumMoney } from "@/core/pricing";
 import { describeFrequency } from "@/core/recurring";
 import { formatCurrency, formatDuration, cn } from "@/lib/utils";
 import type { Task } from "@/core/entities";
@@ -22,29 +23,30 @@ export function DashboardContent() {
   const projects = useLiveQuery(() => projectRepo.list(), []);
   const clients = useLiveQuery(() => clientRepo.list(true), []);
   const invoices = useLiveQuery(() => invoiceRepo.list(), []);
+  const rateCards = useLiveQuery(() => rateCardRepo.list(), []);
   const recurring = useLiveQuery(() => recurringScheduleRepo.list("active"), []);
   const [now, setNow] = React.useState(() => Date.now());
   React.useEffect(() => { const id = setInterval(() => setNow(Date.now()), 60000); return () => clearInterval(id); }, []);
   const weekStart = startOfWeekMonday(new Date(now));
   const [weekOffset, setWeekOffset] = React.useState(0);
   const chartStart = dayAfter(weekStart, weekOffset * 7);
-  const loaded = tasks !== undefined && projects !== undefined && clients !== undefined && invoices !== undefined;
+  const loaded = tasks !== undefined && projects !== undefined && clients !== undefined && invoices !== undefined && rateCards !== undefined;
   const currentWeek = React.useMemo(() => completedIn(tasks ?? [], weekStart, dayAfter(weekStart, 7)), [tasks, weekStart]);
   const previousWeek = React.useMemo(() => completedIn(tasks ?? [], dayAfter(weekStart, -7), weekStart), [tasks, weekStart]);
   const minutes = currentWeek.reduce((sum, t) => sum + t.durationMinutes, 0);
   const previousMinutes = previousWeek.reduce((sum, t) => sum + t.durationMinutes, 0);
   const unbilled = React.useMemo(() => {
     const totals = new Map<string, { id: string; name: string; minutes: number; amount: number }>();
-    for (const summary of summarizeProjects(projects ?? [], clients ?? [], tasks ?? [], invoices ?? [])) {
+    for (const summary of summarizeProjects(projects ?? [], clients ?? [], tasks ?? [], invoices ?? [], rateCards ?? [])) {
       if (!summary.client || summary.readyToInvoiceMinutes <= 0) continue;
       const client = summary.client;
       const row = totals.get(client.id) ?? { id: client.id, name: client.name, minutes: 0, amount: 0 };
       row.minutes += summary.readyToInvoiceMinutes;
-      row.amount += summary.readyToInvoiceMinutes / 60 * (summary.project.rateOverride ?? client.defaultRate ?? 0);
+      row.amount = sumMoney([row.amount, summary.readyToInvoiceAmount]);
       totals.set(client.id, row);
     }
     return Array.from(totals.values()).sort((a, b) => b.amount - a.amount);
-  }, [projects, clients, tasks, invoices]);
+  }, [projects, clients, tasks, invoices, rateCards]);
   const openInvoices = React.useMemo(() => (invoices ?? []).filter(i => i.status === "draft" || i.status === "sent").sort((a, b) => a.dueDate - b.dueDate), [invoices]);
   const upcoming = React.useMemo(() => [...(recurring ?? [])].sort((a, b) => a.nextRunAt - b.nextRunAt).slice(0, 3), [recurring]);
   const recent = React.useMemo(() => recentEntries(tasks ?? [], 6), [tasks]);

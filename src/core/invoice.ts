@@ -8,13 +8,16 @@ import type {
   Task,
   TaxRegion,
 } from "@/core/entities";
+import type { RateCard } from "./rate-cards";
+import { expenseLine, priceExpense, priceLine, priceQuantity, priceTax, priceTotals, sumMoney, taskLine } from "./pricing";
 
+/** Binary rounding for display math. Billable amounts come from `pricing.ts`. */
 export function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
 export function computeLineAmount(quantity: number, rate: number): number {
-  return round2(quantity * rate);
+  return priceQuantity(quantity, rate);
 }
 
 /** Expense line: `rate` is the base (pre-markup) cost. */
@@ -23,23 +26,15 @@ export function computeExpenseLineAmount(
   quantity: number,
   markupPercent?: number,
 ): number {
-  const m = markupPercent ?? 0;
-  return round2(quantity * baseRate * (1 + m / 100));
+  return priceExpense(baseRate, quantity, markupPercent);
 }
 
 export function computeLineItemAmount(line: InvoiceLineItem): number {
-  if (line.sourceType === "expense") {
-    return computeExpenseLineAmount(
-      line.rate,
-      line.quantity,
-      line.markupPercent,
-    );
-  }
-  return computeLineAmount(line.quantity, line.rate);
+  return priceLine(line);
 }
 
 export function sumLineItems(items: InvoiceLineItem[]): number {
-  return round2(items.reduce((acc, it) => acc + (it.amount ?? 0), 0));
+  return sumMoney(items.map((it) => it.amount ?? 0));
 }
 
 const MS_PER_DAY = 86_400_000;
@@ -52,42 +47,21 @@ export function formatInvoiceNumber(prefix: string, next: number): string {
   return `${prefix}${next}`;
 }
 
+/** Line for a time entry, at the rate in force when the work started. */
 export function taskToLineItem(
   task: Task,
   project?: Project,
   client?: Client,
+  rateCards?: RateCard[],
 ): InvoiceLineItem {
-  const hours = round2(task.durationMinutes / 60);
-  const rate = project?.rateOverride ?? client?.defaultRate ?? 0;
-  return {
-    id: newId("li"),
-    description: task.name,
-    quantity: hours,
-    rate,
-    amount: computeLineAmount(hours, rate),
-    sourceType: "task",
-    sourceId: task.id,
-  };
+  return { id: newId("li"), ...taskLine(task, project, client, rateCards) };
 }
 
 export function expenseToLineItem(
   expense: Expense,
   options?: { markupPercent?: number },
 ): InvoiceLineItem {
-  const description = expense.note
-    ? `${expense.category} — ${expense.note}`
-    : expense.category;
-  const markup = options?.markupPercent;
-  return {
-    id: newId("li"),
-    description,
-    quantity: 1,
-    rate: expense.amount,
-    amount: computeExpenseLineAmount(expense.amount, 1, markup),
-    sourceType: "expense",
-    sourceId: expense.id,
-    ...(markup != null && markup !== 0 ? { markupPercent: markup } : {}),
-  };
+  return { id: newId("li"), ...expenseLine(expense, options?.markupPercent) };
 }
 
 export function makeManualLineItem(defaultTaxRate?: number): InvoiceLineItem {
@@ -132,9 +106,7 @@ export function invoiceTotals(items: InvoiceLineItem[]): {
 
 /** Tax on one line: `taxRate` percent of the line `amount`, rounded to cents. */
 export function lineItemTaxAmount(line: InvoiceLineItem): number {
-  const rate = line.taxRate ?? 0;
-  if (!rate) return 0;
-  return round2((line.amount * rate) / 100);
+  return priceTax(line.amount, line.taxRate);
 }
 
 export interface TaxGroup {
@@ -166,7 +138,7 @@ export interface InvoiceTaxTotals {
  * invoices (no tax rates) keep total === subtotal exactly.
  */
 export function invoiceTaxTotals(items: InvoiceLineItem[]): InvoiceTaxTotals {
-  const subtotal = sumLineItems(items);
+  const { subtotal, taxTotal, total } = priceTotals(items);
   const byRate = new Map<
     number,
     { taxable: number; tax: number; label: string | undefined; mixed: boolean }
@@ -180,8 +152,8 @@ export function invoiceTaxTotals(items: InvoiceLineItem[]): InvoiceTaxTotals {
       label: line.taxLabel,
       mixed: false,
     };
-    entry.taxable = round2(entry.taxable + line.amount);
-    entry.tax = round2(entry.tax + lineItemTaxAmount(line));
+    entry.taxable = sumMoney([entry.taxable, line.amount]);
+    entry.tax = sumMoney([entry.tax, lineItemTaxAmount(line)]);
     if (entry.label !== line.taxLabel) {
       entry.mixed = true;
       entry.label = undefined;
@@ -196,8 +168,7 @@ export function invoiceTaxTotals(items: InvoiceLineItem[]): InvoiceTaxTotals {
       taxable: entry.taxable,
       tax: entry.tax,
     }));
-  const taxTotal = round2(groups.reduce((sum, g) => sum + g.tax, 0));
-  return { subtotal, taxTotal, total: round2(subtotal + taxTotal), groups };
+  return { subtotal, taxTotal, total, groups };
 }
 
 // ---------------------------------------------------------------------------
@@ -500,7 +471,7 @@ export function resolveInvoiceQrPayload(
 
 /**
  * Build invoice line items from unbilled work: tasks become hour-based lines
- * (rate = project override → client default), expenses become cost lines.
+ * priced by `rate-cards.ts` precedence, expenses become cost lines.
  * Pure — the caller decides which tasks/expenses are in scope.
  */
 export function buildUnbilledLineItems(
@@ -508,12 +479,13 @@ export function buildUnbilledLineItems(
   expenses: Expense[],
   projectsById: Map<string, Project>,
   clientsById: Map<string, Client>,
+  rateCards: RateCard[] = [],
 ): InvoiceLineItem[] {
   const lineItems: InvoiceLineItem[] = [];
   for (const t of tasks) {
     const project = projectsById.get(t.projectId);
     const client = project ? clientsById.get(project.clientId) : undefined;
-    lineItems.push(taskToLineItem(t, project, client));
+    lineItems.push(taskToLineItem(t, project, client, rateCards));
   }
   for (const e of expenses) {
     lineItems.push(expenseToLineItem(e));

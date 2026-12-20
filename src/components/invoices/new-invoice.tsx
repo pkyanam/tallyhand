@@ -14,6 +14,7 @@ import {
   clientRepo,
   expenseRepo,
   projectRepo,
+  rateCardRepo,
   settingsRepo,
   taskRepo,
 } from "@/lib/db/repos";
@@ -52,6 +53,7 @@ export function NewInvoiceContent() {
 
   const clients = useLiveQuery(() => clientRepo.list(true), []);
   const projects = useLiveQuery(() => projectRepo.list(), []);
+  const rateCards = useLiveQuery(() => rateCardRepo.list(), []);
   const settings = useLiveQuery(() => settingsRepo.read(), []);
 
   React.useEffect(() => {
@@ -119,6 +121,7 @@ export function NewInvoiceContent() {
     if (
       !clients ||
       !projects ||
+      !rateCards ||
       !settings ||
       hydration.status !== "ready"
     ) {
@@ -142,6 +145,7 @@ export function NewInvoiceContent() {
       expenses,
       projectById,
       clientById,
+      rateCards,
     ).map((line) =>
       line.taxRate == null && defaultTaxRate
         ? { ...line, taxRate: defaultTaxRate }
@@ -187,7 +191,7 @@ export function NewInvoiceContent() {
         `${missing} selected ${missing === 1 ? "entry" : "entries"} could not be found and were skipped.`,
       );
     }
-  }, [clients, projects, settings, hydration, showNotice]);
+  }, [clients, projects, rateCards, settings, hydration, showNotice]);
 
   const handleSave = async () => {
     if (!draft || !settings) return;

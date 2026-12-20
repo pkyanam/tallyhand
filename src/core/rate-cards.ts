@@ -3,17 +3,23 @@
  *
  * A rate card pins the rates a client (or one of their projects) is billed
  * at: a default rate plus optional per-activity/per-role lines ("Backend
- * dev → $175/hr"). `resolveRate` implements the precedence used everywhere
- * a rate is needed (invoicing, analytics):
+ * dev → $175/hr"). They price NEW invoice drafts and unbilled estimates; an
+ * invoice that already exists keeps the rates written on its lines.
  *
- *   project.rateOverride
- *     > project-scoped card line (matching label)
- *     > project-scoped card default
- *     > client-scoped card line (matching label)
- *     > client-scoped card default
- *     > client.defaultRate
+ * `resolveRate` takes the first of these that applies:
  *
- * Only cards effective at the given time participate; archived cards never do.
+ *   1. the project's own rate override
+ *   2. a project card line whose label matches the work
+ *   3. the newest project card's default rate
+ *   4. a client card line whose label matches the work
+ *   5. the newest client card's default rate
+ *   6. the client's default rate
+ *
+ * A card applies only when the work STARTED between `effectiveFrom` and
+ * `effectiveTo` (both inclusive; no `effectiveTo` = open-ended) and the card
+ * is not archived. "Newest" is the latest `effectiveFrom`, then the latest
+ * created. Labels match the entry's tags in order, then its name, ignoring
+ * case; a matching line on any card in force beats a default in that scope.
  */
 import type { ID, Timestamped } from "./entities";
 
@@ -51,6 +57,8 @@ export interface RateResolutionContext {
   projectId?: ID;
   /** Activity/role label to match against card lines. */
   lineLabel?: string;
+  /** Labels to try in order, instead of a single `lineLabel`. */
+  lineLabels?: string[];
   clientDefaultRate?: number;
   projectRateOverride?: number;
 }
@@ -64,10 +72,8 @@ function cardIsEffective(card: RateCard, atMs: number): boolean {
 
 function matchLine(card: RateCard, label?: string): number | undefined {
   if (!label) return undefined;
-  const line = card.lines.find(
-    (l) => l.label.toLowerCase() === label.toLowerCase(),
-  );
-  return line?.rate;
+  const wanted = label.trim().toLowerCase();
+  return card.lines?.find((l) => l.label.trim().toLowerCase() === wanted)?.rate;
 }
 
 /**
@@ -84,7 +90,18 @@ export function resolveRate(
   }
   const effective = cards.filter((c) => cardIsEffective(c, atMs));
   // Most recently effective card wins within a scope.
-  const byRecency = [...effective].sort((a, b) => b.effectiveFrom - a.effectiveFrom);
+  const byRecency = [...effective].sort((a, b) =>
+    b.effectiveFrom - a.effectiveFrom || b.createdAt - a.createdAt || (a.id < b.id ? 1 : -1));
+  const labels = ctx.lineLabels ?? (ctx.lineLabel ? [ctx.lineLabel] : []);
+  const lineRate = (scope: RateCard[]): number | undefined => {
+    for (const label of labels) {
+      for (const card of scope) {
+        const rate = matchLine(card, label);
+        if (rate != null) return rate;
+      }
+    }
+    return undefined;
+  };
   const projectCards = byRecency.filter(
     (c) => c.clientId === ctx.clientId && c.projectId === ctx.projectId,
   );
@@ -93,16 +110,12 @@ export function resolveRate(
   );
 
   if (ctx.projectId) {
-    for (const card of projectCards) {
-      const line = matchLine(card, ctx.lineLabel);
-      if (line != null) return line;
-    }
+    const line = lineRate(projectCards);
+    if (line != null) return line;
     if (projectCards.length > 0) return projectCards[0].defaultRate;
   }
-  for (const card of clientCards) {
-    const line = matchLine(card, ctx.lineLabel);
-    if (line != null) return line;
-  }
+  const line = lineRate(clientCards);
+  if (line != null) return line;
   if (clientCards.length > 0) return clientCards[0].defaultRate;
   return ctx.clientDefaultRate;
 }
@@ -117,3 +130,10 @@ export function activeRateCards(
     .filter((c) => c.clientId === clientId && cardIsEffective(c, atMs))
     .sort((a, b) => b.effectiveFrom - a.effectiveFrom);
 }
+
+// -- calendar days from a date picker (local time) ---------------------------
+
+/** First moment of a "YYYY-MM-DD" day, so a card covers the whole day it starts on. */
+export const cardStartOfDay = (date: string): number => new Date(`${date}T00:00:00`).getTime();
+/** Last moment of a "YYYY-MM-DD" day, so a card covers the whole day it ends on. */
+export const cardEndOfDay = (date: string): number => new Date(`${date}T23:59:59.999`).getTime();

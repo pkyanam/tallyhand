@@ -114,6 +114,9 @@ function createFakeProvider(): { provider: StorageProvider; state: FakeState } {
       return Array.from(state.clients.values());
     },
 
+    async listRateCards() {
+      return [];
+    },
     async listInvoices() {
       return Array.from(state.invoices.values());
     },

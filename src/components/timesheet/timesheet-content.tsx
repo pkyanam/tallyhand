@@ -15,7 +15,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { startOfWeekMonday, tasksInWeekRange } from "@/lib/aggregations";
-import { clientRepo, projectRepo, taskRepo } from "@/lib/db/repos";
+import { clientRepo, projectRepo, rateCardRepo, taskRepo } from "@/lib/db/repos";
 import type { Client, Project, Task } from "@/lib/db/types";
 import { fromLocalInputValue, toLocalInputValue } from "@/lib/datetime";
 import { DAY_MS, summarizeWeekTasks, tasksForDay, weekDays } from "@/lib/timesheet";
@@ -85,6 +85,7 @@ export function TimesheetContent() {
   const tasks = useLiveQuery(() => taskRepo.list(), []);
   const projects = useLiveQuery(() => projectRepo.list(), []);
   const clients = useLiveQuery(() => clientRepo.list(true), []);
+  const rateCards = useLiveQuery(() => rateCardRepo.list(), []);
 
   const [weekStartMs, setWeekStartMs] = React.useState(() =>
     startOfWeekMonday(new Date()),
@@ -118,8 +119,8 @@ export function TimesheetContent() {
   }, [clients]);
 
   const summary = React.useMemo(
-    () => summarizeWeekTasks(weekTasks, projects ?? [], clients ?? []),
-    [clients, projects, weekTasks],
+    () => summarizeWeekTasks(weekTasks, projects ?? [], clients ?? [], rateCards ?? []),
+    [clients, projects, rateCards, weekTasks],
   );
 
   const days = React.useMemo(

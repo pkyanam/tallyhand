@@ -6,7 +6,8 @@ import { withIdempotency } from "../_lib/idempotency";
 import { invoiceCreateSchema, type InvoiceCreate } from "@/server/validation";
 import { withInvoiceLinks } from "@/server/invoice-links";
 import { newId, newInvoicePublicToken } from "@/core/id";
-import { computeLineAmount, computeDueDate, invoiceTotals } from "@/core/invoice";
+import { computeDueDate, invoiceTotals } from "@/core/invoice";
+import { priceLine } from "@/core/pricing";
 import { createDraftInvoice } from "@/core/billing-workflows";
 import { withBillingErrors } from "./_lib/billing-errors";
 import type { InvoiceCreateInput, StorageProvider } from "@/core/storage";
@@ -40,7 +41,7 @@ async function buildInvoiceInput(
     description: li.description,
     quantity: li.quantity,
     rate: li.rate,
-    amount: li.amount ?? computeLineAmount(li.quantity, li.rate),
+    amount: li.amount ?? priceLine(li),
     ...(li.markupPercent != null ? { markupPercent: li.markupPercent } : {}),
     sourceType: li.sourceType ?? "manual",
     ...(li.sourceId ? { sourceId: li.sourceId } : {}),

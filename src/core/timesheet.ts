@@ -1,5 +1,7 @@
 import type { Client, Project, Task } from "@/core/entities";
 import { isRunning } from "@/core/billable-work";
+import { priceTask, sumMoney } from "@/core/pricing";
+import type { RateCard } from "@/core/rate-cards";
 
 export const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -26,6 +28,7 @@ export function summarizeWeekTasks(
   tasks: Task[],
   projects: Project[],
   clients: Client[],
+  rateCards: RateCard[] = [],
 ): WeeklyTimesheetSummary {
   const projectById = new Map(projects.map((project) => [project.id, project]));
   const clientById = new Map(clients.map((client) => [client.id, client]));
@@ -34,7 +37,6 @@ export function summarizeWeekTasks(
     (summary, task) => {
       const project = projectById.get(task.projectId);
       const client = project ? clientById.get(project.clientId) : undefined;
-      const rate = project?.rateOverride ?? client?.defaultRate ?? 0;
 
       summary.totalMinutes += task.durationMinutes;
       summary.entryCount += 1;
@@ -43,7 +45,7 @@ export function summarizeWeekTasks(
         summary.billedMinutes += task.durationMinutes;
       } else if (!isRunning(task)) {
         summary.unbilledMinutes += task.durationMinutes;
-        summary.unbilledAmount += (task.durationMinutes / 60) * rate;
+        summary.unbilledAmount = sumMoney([summary.unbilledAmount, priceTask(task, project, client, rateCards).amount]);
       }
 
       return summary;

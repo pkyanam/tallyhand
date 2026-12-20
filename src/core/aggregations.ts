@@ -1,5 +1,7 @@
-import type { Client, Expense, Project, Task } from "@/core/entities";
-import { isRunning } from "@/core/billable-work";
+import type { Client, Expense, Invoice, Project, Task } from "@/core/entities";
+import { heldEntries, isRunning } from "@/core/billable-work";
+import { priceTask, sumMoney } from "@/core/pricing";
+import type { RateCard } from "@/core/rate-cards";
 
 /** Monday 00:00 local for the week containing `date`. */
 export function startOfWeekMonday(date: Date): number {
@@ -29,28 +31,30 @@ export type UnbilledClientRow = {
 };
 
 /**
- * Sums unbilled task value by client using effective hourly rate
- * (project override, else client default). Running timers are not billable yet.
+ * Sums unbilled task value by client, priced exactly as a new draft would be.
+ * Running timers, and work already on an invoice (drafts included), are left out.
  */
 export function unbilledByClient(
   tasks: Task[],
   projects: Project[],
   clients: Client[],
+  rateCards: RateCard[] = [],
+  invoices: Invoice[] = [],
 ): UnbilledClientRow[] {
   const projectById = new Map(projects.map((p) => [p.id, p]));
   const clientById = new Map(clients.map((c) => [c.id, c]));
+  const held = heldEntries(invoices);
   const totals = new Map<string, { name: string; amount: number }>();
 
   for (const t of tasks) {
-    if (t.isBilled || isRunning(t)) continue;
+    if (t.isBilled || isRunning(t) || held.has(`task:${t.id}`)) continue;
     const p = projectById.get(t.projectId);
     if (!p) continue;
     const c = clientById.get(p.clientId);
     const name = c?.name ?? "Unknown client";
-    const rate = p.rateOverride ?? c?.defaultRate ?? 0;
-    const amount = (t.durationMinutes / 60) * rate;
+    const { amount } = priceTask(t, p, c, rateCards);
     const prev = totals.get(p.clientId);
-    if (prev) prev.amount += amount;
+    if (prev) prev.amount = sumMoney([prev.amount, amount]);
     else totals.set(p.clientId, { name, amount });
   }
 
@@ -177,6 +181,8 @@ export function weeklyReckoningSummary(
   expenses: Expense[],
   projects: Project[],
   clients: Client[],
+  rateCards: RateCard[] = [],
+  invoices: Invoice[] = [],
 ): WeeklyReckoningSummary {
   const weekStartMs = startOfWeekMonday(now);
   const weekEndMs = weekStartMs + WEEK_MS;
@@ -194,6 +200,8 @@ export function weeklyReckoningSummary(
     tasks,
     projects,
     clients,
+    rateCards,
+    invoices,
   );
   return {
     weekStartMs,
@@ -209,12 +217,14 @@ export function unbilledTaskIdsForClient(
   clientId: string,
   tasks: Task[],
   projects: Project[],
+  invoices: Invoice[] = [],
 ): string[] {
+  const held = heldEntries(invoices);
   const projectIds = new Set(
     projects.filter((p) => p.clientId === clientId).map((p) => p.id),
   );
   return tasks
-    .filter((t) => !t.isBilled && !isRunning(t) && projectIds.has(t.projectId))
+    .filter((t) => !t.isBilled && !isRunning(t) && !held.has(`task:${t.id}`) && projectIds.has(t.projectId))
     .map((t) => t.id);
 }
 
@@ -222,13 +232,15 @@ export function unbilledExpenseIdsForClient(
   clientId: string,
   expenses: Expense[],
   projects: Project[],
+  invoices: Invoice[] = [],
 ): string[] {
+  const held = heldEntries(invoices);
   const projectIds = new Set(
     projects.filter((p) => p.clientId === clientId).map((p) => p.id),
   );
   return expenses
     .filter((e) => {
-      if (e.isBilled) return false;
+      if (e.isBilled || held.has(`expense:${e.id}`)) return false;
       if (e.clientId === clientId) return true;
       if (e.projectId && projectIds.has(e.projectId)) return true;
       return false;

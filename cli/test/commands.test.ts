@@ -796,3 +796,39 @@ describe("doctor benchmark", () => {
     expect(getSettings).not.toHaveBeenCalled();
   });
 });
+
+describe("unbilled work", () => {
+  const work = {
+    listClients: async () => [{ id: "c1", name: "Acme", defaultRate: 100 }],
+    listProjects: async () => [{ id: "p1", clientId: "c1", name: "Site" }],
+    listTasks: async () => [
+      { id: "t1", projectId: "p1", name: "Done", startAt: 1000, endAt: 2000, durationMinutes: 5, tags: [] },
+      { id: "t2", projectId: "p1", name: "Running", startAt: 1000, endAt: 0, durationMinutes: 0, tags: [] },
+      { id: "t3", projectId: "p1", name: "On a draft", startAt: 1000, endAt: 2000, durationMinutes: 60, tags: [] },
+    ],
+    listInvoices: async () => [{ id: "i1", status: "draft", lineItems: [{ sourceType: "task", sourceId: "t3" }] }],
+  };
+  const drafted = async (overrides: Record<string, any>) => {
+    const api = fakeApi({ ...work, ...overrides });
+    await handleInvoiceDraft(api, { client: "c1" }, { json: true });
+    return api.calls.find(([m]: any) => m === "createInvoice")[1].lineItems;
+  };
+
+  it("drafts only finished work that no invoice holds, priced from exact time", async () => {
+    expect(await drafted({})).toEqual([
+      { description: "Done", quantity: 0.0833, rate: 100, amount: 8.33, sourceType: "task", sourceId: "t1" },
+    ]);
+  });
+
+  it("uses rate cards, and copes with a server that has none", async () => {
+    const cards = [{ id: "r1", clientId: "c1", name: "Card", defaultRate: 180, lines: [], effectiveFrom: 0, archived: false, createdAt: 0, updatedAt: 0 }];
+    expect((await drafted({ extensionList: async () => cards }))[0]).toMatchObject({ rate: 180, amount: 15 });
+    const missing = async () => { throw Object.assign(new Error("Not supported"), { status: 501 }); };
+    expect((await drafted({ extensionList: missing }))[0].rate).toBe(100);
+  });
+
+  it("stops rather than guess a price when rate cards cannot be read", async () => {
+    const broken = async () => { throw Object.assign(new Error("Server error"), { status: 503 }); };
+    await expect(drafted({ extensionList: broken })).rejects.toThrow("Server error");
+  });
+});

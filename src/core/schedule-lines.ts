@@ -20,12 +20,13 @@ export async function scheduleLineItems(
       sourceType: "manual" as const,
     }));
   }
-  const [tasks, expenses, projects, clients, invoices] = await Promise.all([
+  const [tasks, expenses, projects, clients, invoices, rateCards] = await Promise.all([
     provider.listUnbilledTasks(),
     provider.listExpenses(),
     provider.listProjects(),
     provider.listClients(true),
     provider.listInvoices(),
+    provider.listRateCards?.() ?? [],
   ]);
   const work = selectBillableWork({ tasks, expenses, projects, invoices }, schedule);
   return buildUnbilledLineItems(
@@ -33,5 +34,6 @@ export async function scheduleLineItems(
     work.expenses,
     new Map(projects.map((p) => [p.id, p])),
     new Map(clients.map((c) => [c.id, c])),
+    rateCards,
   );
 }

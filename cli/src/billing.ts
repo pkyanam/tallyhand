@@ -1,10 +1,11 @@
 /**
- * Shared billing logic for the CLI and MCP server: rate resolution, unbilled
- * aggregation, and line-item construction. Mirrors the domain rules in the
- * app's src/core/invoice.ts (hours = round2(minutes/60), rate =
- * project.rateOverride ?? client.defaultRate ?? 0) without importing app code.
+ * Billing for the CLI and the MCP server. Selection and prices come from the
+ * app's own core modules (bundled here), so both always show the same money.
  */
-import { round2 } from "./format.js";
+import { heldEntries, selectBillableWork } from "../../src/core/billable-work.js";
+import { expenseLine, priceExpense, priceQuantity, priceTask, priceTotals, sumMoney, taskLine } from "../../src/core/pricing.js";
+import type { ExtensionEntity } from "./extension-models.js";
+import type { RateCard } from "../../src/core/rate-cards.js";
 
 /** Minimal structural API surface billing helpers need. */
 export interface BillingApi {
@@ -12,6 +13,8 @@ export interface BillingApi {
   listExpenses(p?: any): Promise<any>;
   listProjects(p?: any): Promise<any>;
   listClients(p?: any): Promise<any>;
+  listInvoices?(p?: any): Promise<any>;
+  extensionList?(entity: ExtensionEntity, p?: any): Promise<any>;
 }
 
 export interface LineItemInput {
@@ -19,6 +22,7 @@ export interface LineItemInput {
   quantity: number;
   rate: number;
   amount?: number;
+  markupPercent?: number;
   sourceType?: "task" | "expense" | "manual";
   sourceId?: string;
   /** Per-line tax rate as a percent (e.g. 8.5 = 8.5% of amount). */
@@ -27,40 +31,14 @@ export interface LineItemInput {
   taxLabel?: string;
 }
 
-export function computeLineAmount(quantity: number, rate: number): number {
-  return round2(round2(quantity) * round2(rate));
-}
+/** Price a hand-typed line. */
+export const computeLineAmount = (quantity: number, rate: number): number => priceQuantity(quantity, rate);
 
-export function taskToLineItem(
-  task: any,
-  project?: any,
-  client?: any,
-): LineItemInput {
-  const hours = round2((task.durationMinutes ?? 0) / 60);
-  const rate = project?.rateOverride ?? client?.defaultRate ?? 0;
-  return {
-    description: task.name ?? "Time entry",
-    quantity: hours,
-    rate,
-    amount: computeLineAmount(hours, rate),
-    sourceType: "task",
-    sourceId: task.id,
-  };
-}
+export const taskToLineItem = (task: any, project?: any, client?: any, rateCards?: RateCard[]): LineItemInput =>
+  taskLine({ ...task, name: task.name ?? "Time entry" }, project, client, rateCards);
 
-export function expenseToLineItem(expense: any): LineItemInput {
-  const description = expense.note
-    ? `${expense.category} — ${expense.note}`
-    : (expense.category ?? "Expense");
-  return {
-    description,
-    quantity: 1,
-    rate: expense.amount ?? 0,
-    amount: round2(expense.amount ?? 0),
-    sourceType: "expense",
-    sourceId: expense.id,
-  };
-}
+export const expenseToLineItem = (expense: any): LineItemInput =>
+  expenseLine({ ...expense, amount: expense.amount ?? 0, category: expense.category ?? "Expense" });
 
 export interface UnbilledOptions {
   clientId?: string;
@@ -79,72 +57,79 @@ export interface UnbilledRow {
   expenseAmount: number;
 }
 
-/**
- * Aggregate unbilled work grouped by client/project. Open timers
- * (endAt missing/0) are excluded — they have no duration yet.
- */
-export async function collectUnbilled(
-  client: BillingApi,
-  opts: UnbilledOptions = {},
-): Promise<UnbilledRow[]> {
-  const [tasks, expenses, projects, clients] = await Promise.all([
-    client.listTasks({ all: true, isBilled: false }) as Promise<any[]>,
-    client.listExpenses({ all: true, isBilled: false }) as Promise<any[]>,
-    client.listProjects({ all: true }) as Promise<any[]>,
-    client.listClients({ all: true }) as Promise<any[]>,
+/** Servers without rate cards answer 404 or 501; any other failure must not turn into a wrong price. */
+async function listRateCards(api: BillingApi): Promise<RateCard[]> {
+  if (!api.extensionList) return [];
+  try {
+    const cards = await api.extensionList("rate-cards", { all: true });
+    return Array.isArray(cards) ? cards : [];
+  } catch (error) {
+    if ([404, 501].includes((error as { status?: number } | null)?.status ?? 0)) return [];
+    throw error;
+  }
+}
+
+/** Finished work that is not billed and not on any invoice, with what is needed to price it. */
+async function loadUnbilled(api: BillingApi, opts: UnbilledOptions) {
+  const [tasks, expenses, projects, clients, invoices, rateCards] = await Promise.all([
+    api.listTasks({ all: true, isBilled: false }) as Promise<any[]>,
+    api.listExpenses({ all: true, isBilled: false }) as Promise<any[]>,
+    api.listProjects({ all: true }) as Promise<any[]>,
+    // Archived clients still owe for their work, and still have a rate.
+    api.listClients({ all: true, includeArchived: true }) as Promise<any[]>,
+    (api.listInvoices?.({ all: true }) ?? []) as Promise<any[]> | any[],
+    listRateCards(api),
   ]);
   const projectById = new Map(projects.map((p) => [p.id, p]));
   const clientById = new Map(clients.map((c) => [c.id, c]));
-  const groups = new Map<string, UnbilledRow>();
+  return {
+    ...selectBillableWork<any, any>({ tasks, expenses, projects, invoices: invoices as Parameters<typeof heldEntries>[0] }, opts),
+    rateCards,
+    ownerOf: (entry: any) => {
+      const project = entry.projectId ? projectById.get(entry.projectId) : undefined;
+      return { project, client: clientById.get(entry.clientId ?? project?.clientId) };
+    },
+  };
+}
 
-  const key = (c: any, p: any) => `${c?.id ?? "?"}::${p?.id ?? "?"}`;
-  const ensure = (c: any, p: any): UnbilledRow => {
-    const k = key(c, p);
-    let g = groups.get(k);
-    if (!g) {
-      g = {
-        clientId: c?.id ?? "",
-        clientName: c?.name ?? "(unknown client)",
-        projectId: p?.id ?? "",
-        projectName: p?.name ?? "(unknown project)",
+/** Aggregate unbilled work grouped by client/project, priced as a new draft would be. */
+export async function collectUnbilled(
+  api: BillingApi,
+  opts: UnbilledOptions = {},
+): Promise<UnbilledRow[]> {
+  const { tasks, expenses, rateCards, ownerOf } = await loadUnbilled(api, opts);
+  const groups = new Map<string, UnbilledRow>();
+  const rowFor = (entry: any): UnbilledRow => {
+    const { client, project } = ownerOf(entry);
+    const key = `${client?.id ?? "?"}::${project?.id ?? "?"}`;
+    let row = groups.get(key);
+    if (!row) {
+      row = {
+        clientId: client?.id ?? "",
+        clientName: client?.name ?? "(unknown client)",
+        projectId: project?.id ?? "",
+        projectName: project?.name ?? "(unknown project)",
         taskCount: 0,
         expenseCount: 0,
         minutes: 0,
         taskAmount: 0,
         expenseAmount: 0,
       };
-      groups.set(k, g);
+      groups.set(key, row);
     }
-    return g;
+    return row;
   };
 
-  for (const t of tasks) {
-    if (!t.endAt) continue; // open timer — not billable yet
-    const p = projectById.get(t.projectId);
-    const c = p ? clientById.get(p.clientId) : undefined;
-    if (opts.clientId && c?.id !== opts.clientId) continue;
-    if (opts.projectId && t.projectId !== opts.projectId) continue;
-    const g = ensure(c, p);
-    const rate = p?.rateOverride ?? c?.defaultRate ?? 0;
-    g.taskCount += 1;
-    g.minutes += t.durationMinutes ?? 0;
-    g.taskAmount = round2(
-      g.taskAmount + computeLineAmount((t.durationMinutes ?? 0) / 60, rate),
-    );
+  for (const task of tasks) {
+    const row = rowFor(task), { client, project } = ownerOf(task);
+    row.taskCount += 1;
+    row.minutes += task.durationMinutes ?? 0;
+    row.taskAmount = sumMoney([row.taskAmount, priceTask(task, project, client, rateCards).amount]);
   }
-
-  for (const e of expenses) {
-    const p = e.projectId ? projectById.get(e.projectId) : undefined;
-    const c = e.clientId
-      ? clientById.get(e.clientId)
-      : p
-        ? clientById.get(p.clientId)
-        : undefined;
-    if (opts.clientId && c?.id !== opts.clientId) continue;
-    if (opts.projectId && e.projectId !== opts.projectId) continue;
-    const g = ensure(c, p);
-    g.expenseCount += 1;
-    g.expenseAmount = round2(g.expenseAmount + (e.amount ?? 0));
+  for (const expense of expenses) {
+    const row = rowFor(expense);
+    row.expenseCount += 1;
+    row.expenseAmount = sumMoney([row.expenseAmount, priceExpense(expense.amount ?? 0)]);
   }
 
   return [...groups.values()].sort((a, b) =>
@@ -154,60 +139,35 @@ export async function collectUnbilled(
 
 /**
  * Build draft-invoice line items from unbilled work for a client
- * (optionally scoped to a project). Returns the items plus the source
- * tasks/expenses they were built from.
+ * (optionally scoped to a project). Returns the items plus how many tasks
+ * and expenses they were built from.
  */
 export async function buildUnbilledLineItems(
-  client: BillingApi,
+  api: BillingApi,
   opts: { clientId: string; projectId?: string },
 ): Promise<{ lineItems: LineItemInput[]; taskCount: number; expenseCount: number }> {
-  const [tasks, expenses, projects, clients] = await Promise.all([
-    client.listTasks({ all: true, isBilled: false }) as Promise<any[]>,
-    client.listExpenses({ all: true, isBilled: false }) as Promise<any[]>,
-    client.listProjects({ all: true }) as Promise<any[]>,
-    client.listClients({ all: true }) as Promise<any[]>,
-  ]);
-  const projectById = new Map(projects.map((p) => [p.id, p]));
-  const clientById = new Map(clients.map((c) => [c.id, c]));
-
-  const lineItems: LineItemInput[] = [];
-  let taskCount = 0;
-  let expenseCount = 0;
-
-  for (const t of tasks) {
-    if (!t.endAt) continue;
-    const p = projectById.get(t.projectId);
-    const c = p ? clientById.get(p.clientId) : undefined;
-    if (c?.id !== opts.clientId) continue;
-    if (opts.projectId && t.projectId !== opts.projectId) continue;
-    lineItems.push(taskToLineItem(t, p, c));
-    taskCount += 1;
-  }
-  for (const e of expenses) {
-    const p = e.projectId ? projectById.get(e.projectId) : undefined;
-    const c = e.clientId
-      ? clientById.get(e.clientId)
-      : p
-        ? clientById.get(p.clientId)
-        : undefined;
-    if (c?.id !== opts.clientId) continue;
-    if (opts.projectId && e.projectId !== opts.projectId) continue;
-    lineItems.push(expenseToLineItem(e));
-    expenseCount += 1;
-  }
-  return { lineItems, taskCount, expenseCount };
+  const { tasks, expenses, rateCards, ownerOf } = await loadUnbilled(api, opts);
+  return {
+    lineItems: [
+      ...tasks.map((task) => {
+        const { client, project } = ownerOf(task);
+        return taskToLineItem(task, project, client, rateCards);
+      }),
+      ...expenses.map(expenseToLineItem),
+    ],
+    taskCount: tasks.length,
+    expenseCount: expenses.length,
+  };
 }
 
-/** Sum line items -> { subtotal, total }; total = subtotal + per-line tax. */
+/** Sum line items -> { subtotal, total }; total = subtotal + tax rounded per line. */
 export function invoiceTotals(lineItems: LineItemInput[]): {
   subtotal: number;
   total: number;
 } {
-  const amountOf = (li: LineItemInput) =>
-    li.amount ?? computeLineAmount(li.quantity, li.rate);
-  const subtotal = round2(lineItems.reduce((s, li) => s + amountOf(li), 0));
-  const tax = round2(
-    lineItems.reduce((s, li) => s + amountOf(li) * ((li.taxRate ?? 0) / 100), 0),
-  );
-  return { subtotal, total: round2(subtotal + tax) };
+  const { subtotal, total } = priceTotals(lineItems.map((li) => ({
+    amount: li.amount ?? computeLineAmount(li.quantity, li.rate),
+    taxRate: li.taxRate,
+  })));
+  return { subtotal, total };
 }

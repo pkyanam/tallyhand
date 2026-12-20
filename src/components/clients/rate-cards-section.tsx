@@ -17,17 +17,16 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { rateCardRepo } from "@/lib/db/repos";
-import { activeRateCards } from "@/core/rate-cards";
+import { activeRateCards, cardEndOfDay, cardStartOfDay } from "@/core/rate-cards";
 import { formatCurrency } from "@/lib/utils";
 import type { Project, RateCard } from "@/lib/db/types";
 import { useAppChrome } from "@/components/app/app-chrome-provider";
 
+/** Local calendar day, matching how the form reads a typed date back. */
 function toDateInput(ms: number): string {
-  return new Date(ms).toISOString().slice(0, 10);
-}
-
-function fromDateInput(s: string): number {
-  return new Date(`${s}T12:00:00`).getTime();
+  const d = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
 function RateCardForm({
@@ -78,9 +77,9 @@ function RateCardForm({
       clientId,
       name: name.trim(),
       defaultRate: rate,
-      effectiveFrom: fromDateInput(effectiveFrom),
+      effectiveFrom: cardStartOfDay(effectiveFrom),
       effectiveTo: effectiveTo.trim()
-        ? fromDateInput(effectiveTo)
+        ? cardEndOfDay(effectiveTo)
         : undefined,
       projectId: projectId === "none" ? undefined : projectId,
       lines,
