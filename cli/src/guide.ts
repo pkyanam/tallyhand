@@ -57,8 +57,9 @@ Every route except GET /health and GET /openapi.json needs
 ## Invoice links and PDFs
 
 Sending an invoice creates its public link and returns shareUrl and pdfUrl; a
-draft has none. Sending emails no one. Anyone with the link can view the saved
-invoice. Set cloudLinkEnabled false on the draft to send without a link. update_invoice supports replacing lineItems
+draft has none. Sending emails no one. If the invoice's link was revoked, sending
+does not create another: set cloudLinkEnabled true (update_invoice) for a new one.
+Anyone with the link can view the saved invoice. Set cloudLinkEnabled false on the draft to send without a link. update_invoice supports replacing lineItems
 (preserve sourceType/sourceId), client, dates, currency, notes and payment method.
 get_invoice returns the current saved invoice and links. Do not invent URLs or
 build a substitute PDF. Downloading the PDF does not send the invoice.
@@ -112,6 +113,7 @@ reconcile partial validation failures.
   billed, and billed flags change only through an invoice.
 - Deletes are guarded: clients/projects with children, billed tasks/expenses,
   and sent/paid invoices all 409 with an explanation — read \`error.details\`.
+  A sent invoice can be revised and then deleted; a paid one cannot.
 - \`--items\` / \`--line-items\` take a **JSON array string** — quote it for
   your shell: \`'[{"description":"X","quantity":1,"rate":100}]'\`.
 - \`export --entity all\` dumps every entity; prefer \`--format csv --out file\`

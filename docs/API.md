@@ -216,7 +216,7 @@ curl -s -X POST $BASE/expenses/bulk -H "$H" -H 'Content-Type: application/json' 
 - Deletes are guard-railed: clients/projects/tasks/expenses/schedules refuse with
   **409** while related records exist (`error.details` carries per-relation
   counts, e.g. `taskCount`, `invoiceCount`). Only draft invoices can be
-  deleted; deleting one unclaims its billed tasks/expenses.
+  deleted, so revise a sent one first; deleting one unclaims its billed tasks/expenses.
 - Preview anything destructive first with `?dry_run=true`.
 
 ## Settings worth setting once

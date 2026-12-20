@@ -174,8 +174,8 @@ Source layout: `src/client.ts` (API client + config), `src/commands.ts`
 
 ## Invoice sharing and PDF delivery
 
-Sending an invoice creates its public link and returns `shareUrl` and `pdfUrl`;
-drafts have none. Anyone with the link can view the saved invoice and download
+Sending an invoice creates its public link and returns `shareUrl` and `pdfUrl`,
+unless its link was revoked; drafts have none. Anyone with the link can view the saved invoice and download
 its PDF. Use `tally invoice draft --client <id> --private` to send without one.
 `tally invoice show <id> --json` returns the current canonical links.
 `tally invoice update <id> --patch '{"cloudLinkEnabled":false}'` disables and

@@ -402,7 +402,7 @@ export function buildProgram(): Command {
     }));
   invoice
     .command("delete")
-    .description("Delete a draft invoice (refused once sent/paid)")
+    .description("Delete a draft invoice (revise a sent one first; paid ones are kept)")
     .argument("<id>", "invoice id")
     .option("--dry-run", "show what would be deleted without deleting")
     .action(wrap(async (cmd, id, opts) => {
@@ -411,7 +411,7 @@ export function buildProgram(): Command {
     }));
   invoice
     .command("send")
-    .description("Mark an invoice sent (marks source tasks/expenses billed)")
+    .description("Mark an invoice sent: bills its work, locks it and creates its public link")
     .argument("<id>", "invoice id")
     .option("--dry-run", "preview the billed-marking without mutating")
     .action(wrap(async (cmd, id, opts) => {

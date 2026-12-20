@@ -49,6 +49,13 @@ const paidMessage = (invoice: Invoice) =>
 const sentMessage = (invoice: Invoice) =>
   `Invoice ${invoice.invoiceNumber} has been sent and is locked. Revise it before editing, then send it again. ${REVISE_STEP}`;
 
+/** How to take an entry off the invoice that holds it, which depends on that invoice's status. */
+const howToFree = (kind: EntryKind, holder: Invoice): string => {
+  if (holder.status === "draft") return "Remove its line from that draft first.";
+  if (holder.status === "sent") return `Revise that invoice and remove its line first. ${REVISE_STEP}`;
+  return `That invoice is paid, so this ${ENTRY_LABEL[kind]} stays on it. Bill any correction as a manual line on a new invoice.`;
+};
+
 /** Fields that are not part of the billed document. */
 const UNLOCKED_FIELDS = new Set(["cloudLinkEnabled", "publicToken", "reminderLog", "overdueNotifiedAt"]);
 /** Never editable; dropped the way the storage providers already drop them. */
@@ -120,7 +127,8 @@ export function allowedInvoicePatch(existing: Invoice, patch: Partial<Invoice>):
 
 export function assertDeletable(invoice: Invoice): void {
   if (invoice.status !== "draft") {
-    throw new BillingRuleError(`Only draft invoices can be deleted (this one is "${invoice.status}")`, 409,
+    throw new BillingRuleError(`Only draft invoices can be deleted (this one is "${invoice.status}"). ${
+      invoice.status === "sent" ? `Revise it first, then delete it. ${REVISE_STEP}` : "Paid invoices are kept."}`, 409,
       { id: invoice.id, status: invoice.status });
   }
 }
@@ -150,7 +158,7 @@ export function assertSourcesAvailable(
     const holder = held.get(key);
     if (holder) {
       throw new BillingRuleError(
-        `This ${label} is already on invoice ${holder.invoiceNumber} (${holder.status}). Remove it there first.`,
+        `This ${label} is already on invoice ${holder.invoiceNumber} (${holder.status}). ${howToFree(ref.kind, holder)}`,
         409, { ...details, invoiceId: holder.id });
     }
     const entry = entries.get(key);
@@ -210,7 +218,8 @@ export function allowedEntryPatch<P extends object>(
   if (!holder && !isBilled && !changes("invoiceId")) return { ...patch, isBilled: false, invoiceId: undefined };
   throw new BillingRuleError(
     `Billed status changes only through an invoice. ${holder
-      ? `This ${label} is on invoice ${holder.invoiceNumber} (${holder.status}).`
+      ? `This ${label} is on invoice ${holder.invoiceNumber} (${holder.status}). ${
+        holder.status === "draft" && next.isBilled ? "Send that invoice to mark it billed." : howToFree(kind, holder)}`
       : `Add this ${label} to an invoice and send it instead.`}`,
     409, holder ? { invoiceId: holder.id } : undefined);
 }
@@ -219,7 +228,7 @@ export function assertEntryRemovable(kind: EntryKind, entry: Entry, holder: Invo
   if (!holder && !entry.isBilled) return;
   throw new BillingRuleError(
     holder
-      ? `This ${ENTRY_LABEL[kind]} is on invoice ${holder.invoiceNumber} (${holder.status}) — deleting it would corrupt invoice lineage. Delete the invoice first if it is still a draft.`
+      ? `This ${ENTRY_LABEL[kind]} is on invoice ${holder.invoiceNumber} (${holder.status}), so it cannot be deleted. ${howToFree(kind, holder)}`
       : `This ${ENTRY_LABEL[kind]} is marked as billed. Unmark it before deleting it.`,
     409, { id: entry.id, invoiceId: entry.invoiceId });
 }

@@ -1,4 +1,4 @@
-/** P02 review N3, N4: an agent follows each refusal to a step that works, through the real MCP tools and routes. */
+/** P02 review N3, N4, N9, N10: an agent follows each refusal to a step that works, through the real MCP tools and routes. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -78,5 +78,46 @@ describe("the revise path for agents", () => {
     const line = { description: "Flight", quantity: 1, rate: 100, markupPercent: 20, sourceType: "expense" };
     const { data: invoice } = await draft(clientId, [line]);
     expect((await call("update_invoice", { id: invoice.id, lineItems: [line] })).data).toMatchObject({ total: 120 });
+  });
+
+  it("deletes a sent invoice in the two steps the refusal describes", async () => {
+    const { id, task } = await sentInvoice();
+    expect((await call("delete_invoice", { id })).refusal).toMatch(STEP);
+    await call("update_invoice", { id, status: "draft" });
+    expect((await call("delete_invoice", { id })).refusal).toBe("");
+    expect((await api.getTask(task.id)).data.isBilled).toBe(false);
+  });
+});
+
+describe("work that is already on an invoice", () => {
+  const second = (clientId: string, taskId: string) => draft(clientId, [taskLine(taskId)]);
+
+  it("says how to free it from a draft, from a sent invoice, and that a paid one never lets go", async () => {
+    const { clientId, projectId } = await seed();
+    const task = await seedTask(projectId);
+    const { data: first } = await second(clientId, task.id);
+    const refusal = async () => [(await second(clientId, task.id)).error!.message, (await api.deleteTask(task.id)).error!.message];
+
+    for (const message of await refusal()) {
+      expect(message).toContain(`invoice ${first.invoiceNumber} (draft)`);
+      expect(message).toMatch(/Remove its line from that draft first/);
+    }
+    await api.send(first.id);
+    for (const message of await refusal()) {
+      expect(message).toMatch(STEP);
+      expect(message).toMatch(/remove its line/);
+    }
+    await api.paid(first.id);
+    const [again, remove] = await refusal();
+    expect(again).toMatch(/paid, so this time entry stays on it.*manual line on a new invoice/);
+    expect(remove).toMatch(/paid, so this time entry stays on it/);
+    for (const message of [again, remove]) expect(message).not.toMatch(/[Rr]emove|[Rr]evise|[Dd]elete the invoice/);
+  });
+
+  it("gives a way to clear the billed mark that fits the invoice's status", async () => {
+    const { id, task } = await sentInvoice();
+    expect((await api.patchTask(task.id, { isBilled: false })).error?.message).toMatch(STEP);
+    await api.paid(id);
+    expect((await api.patchTask(task.id, { isBilled: false })).error?.message).toMatch(/stays on it/);
   });
 });

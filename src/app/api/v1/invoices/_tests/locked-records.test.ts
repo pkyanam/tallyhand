@@ -76,7 +76,7 @@ describe("one entry, one invoice (M2)", () => {
     const { data: first } = await draft(clientId, [taskLine(task.id)]);
     const second = await draft(clientId, [taskLine(task.id)]);
     expect(second.status).toBe(409);
-    expect(second.error?.message).toBe(`This time entry is already on invoice ${first.invoiceNumber} (draft). Remove it there first.`);
+    expect(second.error?.message).toBe(`This time entry is already on invoice ${first.invoiceNumber} (draft). Remove its line from that draft first.`);
     await api.send(first.id);
     expect((await draft(clientId, [taskLine(task.id)])).status).toBe(409);
     expect((await api.getTask(task.id)).data.invoiceId).toBe(first.id);

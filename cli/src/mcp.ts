@@ -452,7 +452,7 @@ export function createMcpServer(api: Api, options: McpAuthOptions = {}, observeC
 
   tool(
     "send_invoice",
-    "Mark an invoice SENT. This is the point of no return for billing state — source tasks/expenses get marked billed. Only send after the client has reviewed the draft. dryRun previews the billed-marking without mutating.",
+    "Mark an invoice SENT once the user approves: bills its work, locks it and publishes its public link, unless cloudLinkEnabled is false or a link was revoked. Emails no one.",
     {
       id: z.string().describe("Invoice id."),
       dryRun: z.boolean().optional().describe("Preview only; the invoice stays a draft."),
@@ -462,7 +462,7 @@ export function createMcpServer(api: Api, options: McpAuthOptions = {}, observeC
 
   tool(
     "mark_invoice_paid",
-    "Mark an invoice PAID. Only call when payment is confirmed. dryRun previews without mutating.",
+    "Mark an invoice PAID, only when payment is confirmed; cannot be undone.",
     {
       id: z.string().describe("Invoice id."),
       dryRun: z.boolean().optional().describe("Preview only."),
@@ -693,7 +693,7 @@ export function createMcpServer(api: Api, options: McpAuthOptions = {}, observeC
 
   tool(
     "delete_task",
-    "Delete one unbilled time-entry record by id. dryRun=true previews only. Billed entries are rejected; this tool does not delete invoices.",
+    "Delete one unbilled time entry by id. Refused while on an invoice, drafts included; this tool does not delete invoices.",
     {
       id: z.string().describe("Task id."),
       dryRun: z.boolean().optional().describe("Preview only; nothing is deleted."),
@@ -759,7 +759,7 @@ export function createMcpServer(api: Api, options: McpAuthOptions = {}, observeC
 
   tool(
     "delete_expense",
-    "Delete one unbilled expense record by id. dryRun=true previews only. Billed expenses are rejected; this tool does not delete invoices.",
+    "Delete one unbilled expense by id. Refused while on an invoice, drafts included; this tool does not delete invoices.",
     {
       id: z.string().describe("Expense id."),
       dryRun: z.boolean().optional().describe("Preview only; nothing is deleted."),
@@ -799,7 +799,7 @@ export function createMcpServer(api: Api, options: McpAuthOptions = {}, observeC
 
   tool(
     "delete_invoice",
-    "Delete a DRAFT invoice. Refused (409) once sent or paid — the money trail is kept. dryRun previews without deleting.",
+    "Delete a draft and free its work. Revise a sent invoice first (update_invoice); paid ones are kept.",
     {
       id: z.string().describe("Invoice id."),
       dryRun: z.boolean().optional().describe("Preview only; nothing is deleted."),

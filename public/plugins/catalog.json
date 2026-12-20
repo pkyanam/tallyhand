@@ -8,7 +8,7 @@
       "format": "agent-plugins-1.0",
       "sourcePath": "plugins/tallyhand",
       "archive": "https://tallyhand.xyz/plugins/tallyhand-0.3.9.zip",
-      "sha256": "26246d3874877f3d95fbfaa5ff23e2f9e72a7da853cba0674619c64850a3f372",
+      "sha256": "accff1d967fe13ec4671163b7547c27acf121de65248844b16c3a5e4e3f8e641",
       "mcpEndpoint": "https://tallyhand.xyz/api/mcp",
       "installTargets": [
         {
