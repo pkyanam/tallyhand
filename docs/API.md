@@ -244,11 +244,13 @@ save it.
   Send it back as `"revision"` with a change to say which settings the change is
   based on. If the settings changed since, the save is refused with 409
   (`conflict`) and nothing is saved: read them again and decide again.
-  - A save **must** carry a current revision if it turns late fees on, turns
-    reminders back on while fees are set, or changes the terms of fees that are
-    being charged. Without one it gets a 409 that says so.
-  - Any other save works without a revision, as before. Turning fees off never
-    needs one.
+  - A save **must** carry a current revision if it turns late fees on, changes
+    the terms of fees that are on, or turns reminders on while fees are on.
+    Without one it gets a 409 that says so. "On" means the late-fee setting,
+    whether or not reminders are running yet.
+  - Any other save works without a revision, as before, whatever the late-fee
+    state: a business name, payment terms, the default currency. Turning fees
+    off, or reminders off, never needs one.
 - **Reading settings and writing them back** works while fees are off or paused:
   unchanged amounts and `enabled` stay as they are, and nothing is turned on.
   While fees are on, leave out `appliesFrom`, or the request gets a 400. It is

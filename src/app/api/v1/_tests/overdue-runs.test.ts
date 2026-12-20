@@ -344,6 +344,68 @@ describe.each(["convex", "sqlite"] as const)("overdue runs on %s", (kind) => {
         expect(await total(id)).toBe(money ? 150 : 165);
       });
 
+    const TERMS = [["flat 25", {}, 175], ["10 percent", { type: "percent", amount: 10 }, 165], ["10 percent capped at 40", { type: "percent", amount: 10, maxTotal: 40 }, 165]] as const;
+    /** The customer turns reminders on from the page, which sends a fresh revision; then the run. */
+    const remindersOnThenRun = async (id: string) => {
+      expect((await w.patchSettings({ dunning: { enabled: true } })).status).toBe(200);
+      w.at(feeDue(5) + DAY);
+      await w.run();
+      return total(id);
+    };
+    const remindersOff = () => w.settings({ dunning: { enabled: false } });
+
+    describe.each(TERMS)("while reminders are off, with %s", (_label, terms) => {
+      it("refuses an old read written back over fees the customer turned off", async () => {
+        await w.fees(terms);
+        const id = await w.sent(150);
+        const read = await w.readSettings() as Read;
+        await w.settings({ dunning: { lateFee: { enabled: false } } });
+        await remindersOff();
+        expect(await writeBack({ ...read, dunning: { ...read.dunning, enabled: false } }, false)).toMatchObject({ status: 409, message: expect.stringMatching(/turns late fees on/) });
+        expect(await remindersOnThenRun(id)).toBe(150);
+      });
+
+      it("refuses the whole group read while reminders were already off, once fees were turned off since", async () => {
+        await w.fees(terms);
+        await remindersOff();
+        const id = await w.sent(150);
+        const read = await w.readSettings() as Read;
+        await w.settings({ dunning: { lateFee: { enabled: false } } });
+        expect((await writeBack(read, false)).status).toBe(409);
+        expect(await remindersOnThenRun(id)).toBe(150);
+      });
+
+      it("refuses old terms written back over the customer's lower ones", async () => {
+        await w.fees(terms);
+        await remindersOff();
+        const id = await w.sent(150);
+        const read = await w.readSettings() as Read;
+        await w.settings({ dunning: { lateFee: "type" in terms ? { amount: 2 } : { amount: 5, currency: "USD" } } });
+        expect((await writeBack(read, false)).status).toBe(409);
+        expect(await remindersOnThenRun(id)).toBe("type" in terms ? 153 : 155);
+      });
+
+      it("refuses the group written back after a restore", async () => {
+        if (!w.convex) return; // a restore needs the Convex functions
+        await w.fees(terms);
+        await remindersOff();
+        const id = await w.sent(150);
+        const read = await w.readSettings() as Read;
+        await w.restore();
+        expect((await writeBack(read, false)).status).toBe(409);
+        expect(await remindersOnThenRun(id)).toBe(150);
+      });
+
+      it("needs a revision to turn reminders on while fees are on: that is when charging starts", async () => {
+        await w.fees(terms);
+        await remindersOff();
+        expect(await w.rawPatchSettings({ dunning: { enabled: true } })).toMatchObject({ status: 409, message: expect.stringMatching(/turns reminders on.*late fees/i) });
+        // Reminders on while fees are off starts no money, and needs none.
+        await w.settings({ dunning: { lateFee: { enabled: false } } });
+        expect((await w.rawPatchSettings({ dunning: { enabled: true } })).status).toBe(200);
+      });
+    });
+
     it("turns fees on with the revision of a fresh read, and says so in the reply", async () => {
       const read = await w.readSettings() as Read;
       const on = await w.call2settings({ dunning: { lateFee: { enabled: true, type: "flat", amount: 25, currency: "USD" } }, revision: read.revision });

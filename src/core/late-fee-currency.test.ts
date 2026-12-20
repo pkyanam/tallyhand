@@ -3,7 +3,9 @@
  * checked against what was sent, not against how the server decides:
  * - no fee is charged in a currency its number was never chosen in;
  * - writing back what a read returned, to change something else, never turns fees on;
- * - a save based on a read that is no longer current never turns fees on.
+ * - a save based on a read that is no longer current never turns fees on;
+ *   "on" means set to charge, whether or not reminders are running yet, and a
+ *   save that turns reminders on while fees are set starts them too.
  */
 import { expect, it } from "vitest";
 import { lateFeesOn, type LateFeePolicy } from "./dunning";
@@ -33,7 +35,7 @@ const starts = (rnd: (n: number) => number): Settings => {
 
 it("never charges an amount in a currency nobody chose it in, nor starts fees nobody switched on", () => {
   const rnd = randomFrom(7), pick = <T,>(from: T[]) => from[rnd(from.length)];
-  let charging = 0, writeBacks = 0, restores = 0;
+  let charging = 0, writeBacks = 0, restores = 0, reminders = 0;
   for (let run = 0; run < 5000; run++) {
     let settings = starts(rnd);
     // Numbers stored by an earlier version were chosen in no currency anyone recorded.
@@ -42,7 +44,7 @@ it("never charges an amount in a currency nobody chose it in, nor starts fees no
     const reads: Array<{ settings: Settings; revision: string }> = [];
     for (let step = 0; step < 9; step++) {
       reads.push({ settings, revision: settingsRevision(settings) });
-      const was = settings.dunning.lateFee, kind = rnd(6);
+      const was = settings.dunning.lateFee, kind = rnd(7);
       // Which read this save is based on: usually the current one, sometimes an older one.
       const read = rnd(4) ? reads[reads.length - 1] : reads[rnd(reads.length)];
       const stale = read.revision !== reads[reads.length - 1].revision;
@@ -53,6 +55,19 @@ it("never charges an amount in a currency nobody chose it in, nor starts fees no
         continue;
       }
       let patch: SettingsPatch, writeBack = false;
+      if (kind === 6) { // reminders on or off, by the customer or a script
+        const enabled = rnd(2) > 0;
+        reminders++;
+        try { settings = mergeSettings(settings, { ...revision, dunning: { enabled } }, step); }
+        catch {
+          // Refused only for an old revision, or for starting reminders while fees are set without one.
+          expect((stale && "revision" in revision) || (enabled && !settings.dunning.enabled && lateFeesOn(was) && !("revision" in revision))).toBe(true);
+          continue;
+        }
+        if (stale && enabled) expect(lateFeesOn(was) && !read.settings.dunning.enabled && settings.dunning.enabled, "an old read turned reminders on over fees").toBe(false);
+        saves.push({ dunning: { enabled } });
+        continue;
+      }
       if (kind === 1) { // a script reads the settings and writes the group back, to change the reminder days
         const lateFee = { ...read.settings.dunning.lateFee } as Record<string, unknown>;
         delete lateFee.appliesFrom; // the API refuses it
@@ -74,14 +89,15 @@ it("never charges an amount in a currency nobody chose it in, nor starts fees no
         const fields = Object.keys(lateFee);
         // ...unless the client named a revision that is no longer current, or changed
         // the grace days of fees being charged without saying which read it was based on.
-        const charging = lateFeesOn(was) && settings.dunning.enabled;
-        const graceOnly = fields.every((f) => f === "graceDays") && !(charging && !("revision" in revision));
+        const feesOn = lateFeesOn(was);
+        const graceOnly = fields.every((f) => f === "graceDays") && !(feesOn && !("revision" in revision));
         expect(!writeBack && !(stale && "revision" in revision) && (graceOnly || (lateFee.enabled === false && fields.length === 1)), `${error}`).toBe(false);
         continue;
       }
       saves.push(patch);
       const terms = next.dunning.lateFee;
-      const started = lateFeesOn(terms) && next.dunning.enabled && !(lateFeesOn(was) && settings.dunning.enabled);
+      // Set to charge where they were not, or charging where they were only set.
+      const started = (lateFeesOn(terms) && !lateFeesOn(was)) || (lateFeesOn(terms) && next.dunning.enabled && !settings.dunning.enabled);
       if (writeBack) expect(started && !lateFeesOn(was), `write-back turned fees on: ${JSON.stringify(saves)}`).toBe(false);
       if (stale) expect(started, `a save based on an old read turned fees on: ${JSON.stringify(saves)}`).toBe(false);
       for (const key of KEYS) {
@@ -96,5 +112,5 @@ it("never charges an amount in a currency nobody chose it in, nor starts fees no
     }
   }
   // The search reaches each kind of step often.
-  expect([charging > 3000, writeBacks > 5000, restores > 5000], JSON.stringify({ charging, writeBacks, restores })).toEqual([true, true, true]);
+  expect([charging > 1500, writeBacks > 5000, restores > 5000, reminders > 5000], JSON.stringify({ charging, writeBacks, restores, reminders })).toEqual([true, true, true, true]);
 });

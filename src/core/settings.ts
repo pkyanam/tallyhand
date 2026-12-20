@@ -193,8 +193,6 @@ export function settingsRevision(settings: Settings): string {
   return a.toString(16).padStart(8, "0") + b.toString(16).padStart(8, "0");
 }
 
-/** Charging late fees, as a run would: reminders on and fees started. */
-const charging = (settings: Settings) => settings.dunning.enabled && lateFeesOn(settings.dunning.lateFee);
 const FEE_TERMS = ["type", "amount", "graceDays", "recurring", "maxTotal"] as const;
 /**
  * Whether a save changes what late fees charge. The currency counts only when
@@ -208,19 +206,26 @@ const changesTerms = (was: LateFeePolicy, now: LateFeePolicy) =>
 /**
  * Why a save must be refused for its revision, or undefined. A save that names
  * a revision is refused when the settings have changed since. One that names
- * none still works, unless it starts charging late fees or changes terms that
- * are charging: those need a fresh read, because a client writing back what it
- * read earlier would otherwise undo what the customer did since.
+ * none still works, unless it is a point where money can start or change: it
+ * turns late fees on, changes the terms of fees that are on, or turns reminders
+ * on while fees are on. Those need a fresh read, because a client writing back
+ * what it read earlier would otherwise undo what the customer did since.
+ *
+ * "On" is the late-fee setting alone, not whether reminders are running: fees
+ * written back while reminders are off would start charging the day the
+ * customer turns reminders on, for terms the customer had turned off or lowered.
  */
 function revisionProblem(current: Settings, next: Settings, revision: string | undefined): string | undefined {
   if (revision !== undefined && revision !== settingsRevision(current)) {
     return "These settings changed since you read them. Nothing was saved. Read them again, check the late-fee terms with the customer if they matter, and send the change with the new revision.";
   }
-  if (revision !== undefined || !charging(next)) return undefined;
-  const starts = !charging(current);
+  if (revision !== undefined || !lateFeesOn(next.dunning.lateFee)) return undefined;
+  const starts = !lateFeesOn(current.dunning.lateFee);
   const changes = !starts && changesTerms(current.dunning.lateFee, next.dunning.lateFee);
-  if (!starts && !changes) return undefined;
-  return `This change ${starts ? "turns late fees on" : "changes late fees that are being charged"}, so it must say which settings it is based on. Nothing was saved. Read the settings, then send this change again with "revision" set to the revision that read returned.`;
+  const reminders = !starts && next.dunning.enabled && !current.dunning.enabled;
+  if (!starts && !changes && !reminders) return undefined;
+  const what = starts ? "turns late fees on" : changes ? "changes the terms of late fees that are on" : "turns reminders on while late fees are on, which starts charging them";
+  return `This change ${what}, so it must say which settings it is based on. Nothing was saved. Read the settings, then send this change again with "revision" set to the revision that read returned.`;
 }
 
 /**
