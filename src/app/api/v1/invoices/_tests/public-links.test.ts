@@ -7,6 +7,8 @@ import schema from "../../../../../../convex/schema";
 import { ConvexStorageProvider } from "@/lib/db/convex-provider";
 import { getServerProvider } from "@/server/provider";
 import { getShareDeps } from "@/lib/share/server-deps";
+import { createShareLink, resolveShareToken } from "@/lib/share/service";
+import { toPublicShare } from "@/lib/share/public-view";
 import { runSchedule } from "@/server/scheduler";
 vi.mock("../../_lib/sync-auth", () => ({ requireApiOrSession: vi.fn(async () => null) }));
 vi.mock("@/server/auth", async (original) => ({ ...(await original<object>()), requireApiToken: vi.fn(async () => null) }));
@@ -17,7 +19,7 @@ import { POST as shareRoute } from "../[id]/share/route";
 import { POST as shareLinks } from "../../share-links/route";
 import { GET as readInvoice } from "../[id]/route";
 import { makeRequest } from "../../_tests/helpers";
-import { api, draft, seed, seedTask, T0, taskLine } from "../../_tests/billing-fixture";
+import { api, draft, HOUR, seed, seedTask, T0, taskLine } from "../../_tests/billing-fixture";
 
 const modules = import.meta.glob("../../../../../../convex/**/*.{ts,js}");
 let provider: ConvexStorageProvider;
@@ -153,5 +155,50 @@ describe("public links", () => {
     }
     await api.patchInvoice(inv.id, { cloudLinkEnabled: true });
     expect((await api.send(inv.id)).data.status).toBe("sent"); // only this does
+  });
+});
+
+describe("the shared timesheet shows the invoice's money (P02 review N2)", () => {
+  const sheet = async (clientId: string) => {
+    const { token } = await createShareLink(getShareDeps(), { type: "timesheet", target: { clientId, weekStartMs: T0 - HOUR } });
+    const shared = toPublicShare(await resolveShareToken(getShareDeps(), token));
+    if (shared.type !== "timesheet") throw new Error("expected a timesheet");
+    return shared.timesheet;
+  };
+  const card = (clientId: string, defaultRate: number) => provider.createRateCard!({ clientId, name: "Card", defaultRate,
+    lines: [{ id: "d", label: "Design", rate: 200 }], effectiveFrom: T0 - 30 * 24 * HOUR });
+  const sweep = async (clientId: string) => {
+    const { data: s } = await api.createSchedule({ clientId, name: "Sweep", mode: "unbilled", frequency: "monthly", interval: 1, startDate: T0 });
+    return (await provider.getInvoice((await runSchedule(provider, (await provider.getRecurringSchedule(s.id))!)).invoiceId!))!;
+  };
+
+  it("uses rate cards and rounds each entry, exactly like the invoice", async () => {
+    const { clientId, projectId } = await seed(100);
+    await card(clientId, 150);
+    await seedTask(projectId, 120); await seedTask(projectId, 60, { name: "Design" });
+    for (let i = 0; i < 3; i++) await seedTask(projectId, 5, { name: "Call", startAt: T0 + i * HOUR, endAt: T0 + i * HOUR + 300_000 });
+    const before = await sheet(clientId);
+    expect(before.totals).toEqual({ minutes: 195, amount: 537.5 }); // 300 + 200 + 3 x 12.50
+    const invoice = await sweep(clientId);
+    expect(invoice.subtotal).toBe(537.5);
+    await api.send(invoice.id);
+    expect(await sheet(clientId)).toEqual(before);
+  });
+
+  it("rounds per entry, not over the week", async () => {
+    const { clientId, projectId } = await seed(100);
+    for (let i = 0; i < 12; i++) await seedTask(projectId, 5, { startAt: T0 + i * HOUR, endAt: T0 + i * HOUR + 300_000 });
+    expect((await sheet(clientId)).totals.amount).toBe(99.96);
+    expect((await sweep(clientId)).subtotal).toBe(99.96);
+  });
+
+  it("keeps showing what a sent invoice charged after the rates change", async () => {
+    const { clientId, projectId } = await seed(100);
+    const task = await seedTask(projectId, 60);
+    const { data: inv } = await draft(clientId, [taskLine(task.id, 1, 80)]);
+    expect((await sheet(clientId)).totals.amount).toBe(100); // a draft's own price is not published
+    await api.send(inv.id);
+    await card(clientId, 150);
+    expect((await sheet(clientId)).totals.amount).toBe(80);
   });
 });

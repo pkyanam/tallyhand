@@ -23,6 +23,8 @@ import {
   type ShareLinkType,
 } from "@/core/share";
 import type { Client, Invoice, Project, Task, Settings } from "@/core/entities";
+import { heldEntries, refKey } from "@/core/billable-work";
+import { priceTask, sumMoney } from "@/core/pricing";
 import type {
   HostedStorageProvider,
   ShareLinkCreateInput,
@@ -230,11 +232,15 @@ export async function resolveShareToken(
       (t) => projectIds.has(t.projectId) && t.endAt > 0 && t.startAt >= weekStart && t.startAt < weekEnd,
     );
     const minutes = tasks.reduce((s, t) => s + t.durationMinutes, 0);
-    const rateByProject = new Map(projects.map((p) => [p.id, p.rateOverride ?? client.defaultRate ?? 0]));
-    const amount = tasks.reduce(
-      (s, t) => s + (t.durationMinutes / 60) * (rateByProject.get(t.projectId) ?? 0),
-      0,
-    );
+    const [rateCards, invoices] = await Promise.all([owner.listRateCards?.() ?? [], owner.listInvoices()]);
+    const projectById = new Map(projects.map((p) => [p.id, p]));
+    // Work on an issued invoice shows what that invoice charges, even if rates
+    // changed since. Everything else is priced the way a new draft would be.
+    const issued = heldEntries(invoices.filter((i) => i.status !== "draft"));
+    const amount = sumMoney(tasks.map((t) =>
+      issued.get(refKey({ kind: "task", id: t.id }))?.lineItems
+        .find((line) => line.sourceType === "task" && line.sourceId === t.id)?.amount
+      ?? priceTask(t, projectById.get(t.projectId), client, rateCards).amount));
     const approvals = await owner.listTimesheetApprovalsByLink(link.id);
     const approved = approvals.some((a) => a.weekStartMs === weekStart);
     const currency = (await owner.getSettings()).invoice?.defaultCurrency || "USD";

@@ -15,6 +15,7 @@ import { POST as approveRoute } from "@/app/api/share/approve/route";
 import { POST as payRoute } from "@/app/api/share/pay/route";
 import { POST as statusRoute } from "@/app/api/share/payment-status/route";
 import { DEFAULT_SETTINGS, type Client, type Invoice, type InvoiceLineItem, type Project, type Settings, type Task } from "@/core/entities";
+import type { RateCard } from "@/core/rate-cards";
 import { signShareToken, type ShareLinkType } from "@/core/share";
 import type { ShareLinkRow } from "@/lib/db/hosted-types";
 import { resetRateLimitsForTests } from "@/lib/share/rate-limit";
@@ -125,6 +126,10 @@ const invoice: Required<Invoice> = {
   createdAt: 4_444_444,
   updatedAt: 5_555_555,
 };
+const rateCard: Required<RateCard> = {
+  id: "PRIVATE-card", clientId: client.id, projectId: project.id, name: "PRIVATE card", defaultRate: 555.5,
+  lines: [{ id: "PRIVATE-card-line", label: "PRIVATE label", rate: 666.5 }], effectiveFrom: 0, effectiveTo: WEEK * 2, archived: false, createdAt: 1, updatedAt: 2,
+};
 const settings: Settings = {
   ...DEFAULT_SETTINGS,
   business: {
@@ -160,7 +165,7 @@ const FORBIDDEN_KEYS = [
   "endAt", "startAt", "tags", "sourceId", "clientId", "projectId",
 ];
 /** Private values that have no sentinel text because they are numbers. */
-const FORBIDDEN_NUMBERS = [987.65, 123.45, 17.5, 1_111_111, 2_222_222, 3_333_333, 4_444_444, 5_555_555, 55.55, 909_090, 37.25, 54_321];
+const FORBIDDEN_NUMBERS = [987.65, 123.45, 555.5, 666.5, 17.5, 1_111_111, 2_222_222, 3_333_333, 4_444_444, 5_555_555, 55.55, 909_090, 37.25, 54_321];
 
 function expectNothingPrivate(payload: unknown, where: string) {
   const serialized = JSON.stringify(payload) ?? "";
@@ -202,6 +207,8 @@ function share(type: ShareLinkType, target: unknown = targets[type]): string {
     getSettings: async () => settings,
     listProjectsByClient: async () => [project],
     listTasks: async () => tasks,
+    listInvoices: async () => [invoice],
+    listRateCards: async () => [rateCard],
     listTimesheetApprovalsByLink: async () => approvals,
     recordTimesheetApproval: async (input: Record<string, unknown>) => ({ id: "PRIVATE-approval-id", userId: OWNER, approvedAt: 5, ...input }),
   };
