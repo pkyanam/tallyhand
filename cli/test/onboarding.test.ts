@@ -24,6 +24,8 @@ describe("workspace setup", () => {
     await expect(getOnboarding(api(), "admin")).rejects.toThrow();
     expect(configureOnboarding).not.toHaveBeenCalled();
     expect(() => parseSetupPatch("[]")).toThrow();
+    expect(parseSetupPatch('{"revision":"0123456789abcdef","dunning":{"lateFee":{"enabled":true,"amount":25,"currency":"USD"}}}'))
+      .toMatchObject({ revision: "0123456789abcdef", dunning: { lateFee: { currency: "USD" } } });
     expect(() => parseSetupPatch("bad")).toThrow("valid JSON");
   });
   it("reports unsupported adapters and unauthenticated setup honestly", async () => {

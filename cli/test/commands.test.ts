@@ -608,6 +608,14 @@ describe("settings show/set handlers", () => {
     expect(patch).toEqual({ invoice: { paymentTermsDays: 30 } });
     await expect(handleSettingsSet(api, { patch: "[1,2]" }, { json: true })).rejects.toThrow("JSON object");
   });
+
+  it("set passes the revision and a late-fee currency on, and prints the server's warnings", async () => {
+    const api = fakeApi({ updateSettings: async (p: any) => { api.calls.push(["updateSettings", p]); return { ...p, warnings: ["Late fees are paused, and sending enabled: true again does not turn them on."] }; } });
+    const patch = { revision: "0123456789abcdef", dunning: { lateFee: { enabled: true, amount: 25, currency: "USD" } } };
+    await handleSettingsSet(api, { patch: JSON.stringify(patch) }, { json: false });
+    expect(api.calls.find(([m]: any) => m === "updateSettings")[1]).toEqual(patch);
+    expect(logs.join("\n")).toMatch(/Settings updated\.[\s\S]*Warning: Late fees are paused/);
+  });
 });
 
 describe("report revenue handler", () => {

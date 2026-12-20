@@ -122,6 +122,17 @@ async function connectedClient(api: any) {
   return client;
 }
 
+describe("late-fee settings through the CLI's own MCP server", () => {
+  it("accepts the revision and a currency for the amounts, which agents need to turn fees on", async () => {
+    const seen: any[] = [];
+    const client = await connectedClient({ ...fakeApi(), updateSettings: async (p: any) => { seen.push(p); return p; } });
+    const patch = { revision: "0123456789abcdef", dunning: { lateFee: { enabled: true, type: "flat", amount: 25, currency: "USD" } } };
+    const result = await client.callTool({ name: "update_settings", arguments: { patch } }) as { isError?: boolean };
+    expect(result.isError).toBeFalsy();
+    expect(seen).toEqual([patch]);
+  });
+});
+
 describe("MCP server", () => {
   it("registers every expected workspace tool", async () => {
     const client = await connectedClient(fakeApi());

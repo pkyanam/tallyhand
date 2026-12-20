@@ -1231,7 +1231,12 @@ export async function handleSettingsSet(
   if (!patch || typeof patch !== "object" || Array.isArray(patch))
     throw new Error("--patch must be a JSON object.");
   const updated = await api.updateSettings(patch as Record<string, unknown>, { dryRun: opts.dryRun });
-  emit(out.json, updated, () => console.log(opts.dryRun ? "Settings patch validated; no changes saved." : "Settings updated."));
+  emit(out.json, updated, () => {
+    console.log(opts.dryRun ? "Settings patch validated; no changes saved." : "Settings updated.");
+    // A save can be accepted yet start nothing (late fees paused after a restore); the server says so here.
+    const warnings = (updated as { warnings?: unknown } | null)?.warnings;
+    if (Array.isArray(warnings)) for (const w of warnings) if (typeof w === "string") console.log(`Warning: ${w}`);
+  });
 }
 
 /** Monthly revenue summary: paid invoices issued in YYYY-MM. */
