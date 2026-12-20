@@ -255,7 +255,7 @@ function planLateFee(invoice: Invoice, policy: LateFeePolicy, now: number, works
   const currency = (invoice.currency ?? workspaceCurrency).toUpperCase();
   // The app shows such an invoice in the workspace currency, but its client sees and pays USD.
   if (namesMoney(policy) && invoice.currency === undefined && currency !== "USD") {
-    return skip("other_currency", `No late fee: this invoice names no currency, and your client sees it in USD. Set its currency to have your ${termsCurrency} late fee charged.`, {});
+    return skip("other_currency", `No late fee: this invoice names no currency, and your client sees it in USD. Revise it, set its currency and send it again; fees in ${termsCurrency} that fall due after that can then be charged.`, {});
   }
   if (namesMoney(policy) && currency !== termsCurrency) {
     return skip("other_currency", `No late fee: your late-fee amounts are in ${termsCurrency} and this invoice is in ${currency}.`, {});
@@ -263,7 +263,7 @@ function planLateFee(invoice: Invoice, policy: LateFeePolicy, now: number, works
 
   const owed = totalBeforeLateFees(invoice);
   if (roundFor(currency, owed) <= 0) {
-    return skip("nothing_owed", "No late fee: nothing is owed on this invoice apart from earlier late fees.", {});
+    return skip("nothing_owed", "No late fee: the amounts left on this invoice match late fees charged before, and a fee is not charged on a fee.", {});
   }
 
   let amount = roundFor(currency, policy.type === "flat" ? policy.amount : (owed * policy.amount) / 100);

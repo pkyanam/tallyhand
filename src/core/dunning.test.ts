@@ -147,6 +147,19 @@ describe("late fees", () => {
     expect(fee(inv, fees({ recurring: "monthly" }))).toBe(15);
   });
 
+  it("does not claim that what is left is a late fee when it only has the same amount", () => {
+    // The customer deleted the $25 fee from an invoice for $25 of work.
+    const inv = overdue(75, { total: 25, subtotal: 25, lateFeeApplications: [{ appliedAt: NOW - 40 * DAY, amount: 25 }],
+      lineItems: [{ id: "a", description: "Work", quantity: 1, rate: 25, amount: 25, sourceType: "manual" }] });
+    const skip = plan(inv, fees({ type: "flat", amount: 25, recurring: "monthly" })).skipped.at(-1);
+    expect(skip).toMatchObject({ reason: "nothing_owed", message: expect.stringContaining("match late fees charged before") });
+  });
+
+  it("tells how to give an invoice a currency, and what that does to this fee", () => {
+    const skip = planOverdue(overdue(35), fees({ type: "flat", amount: 25, currency: "EUR" }), { now: NOW, firstRunAt: 0, payment: "none", currency: "EUR" }).skipped.at(-1);
+    expect(skip).toMatchObject({ reason: "other_currency", message: expect.stringMatching(/Revise it, set its currency and send it again.*fall due after that/) });
+  });
+
   it("charges once when recurring is 'once'", () => {
     expect(fee(overdue(35, { lateFeeApplications: [{ appliedAt: NOW - 2 * DAY, amount: 15 }] }), fees())).toBe(0);
   });
