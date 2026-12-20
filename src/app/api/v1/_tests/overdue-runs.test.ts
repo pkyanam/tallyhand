@@ -672,5 +672,8 @@ describe("overdue runs across versions on convex", () => {
     expect(await w.invoice(id)).toMatchObject({ lateFeeApplications: before.lateFeeApplications, overdueNotifiedAt: before.overdueNotifiedAt, total: 125 });
     w.at(DUE + 50 * DAY);
     expect(await w.run()).toMatchObject({ lateFeeStatus: "paused", lateFees: [] });
+    // The amounts are still in the currency they were entered in, so it is kept.
+    const { lateFee } = (await w.provider.getSettings()).dunning;
+    expect([lateFee.appliesFrom, lateFee.currency]).toEqual([undefined, "USD"]);
   });
 });

@@ -5,6 +5,7 @@ import {
   firstLateFeeAt,
   firstOverdueRun,
   isOverdue,
+  lateFeesOn,
   overduePatch,
   planOverdue,
   planReminders,
@@ -145,6 +146,22 @@ describe("late fees", () => {
     const inv = overdue(75, { total: 1015, subtotal: 1015, lateFeeApplications: [{ appliedAt: NOW - 40 * DAY, amount: 15 }],
       lineItems: [{ id: "a", description: "Late fee (1.5%, 31 days overdue)", quantity: 1, rate: 15, amount: 15, sourceType: "manual" }] });
     expect(fee(inv, fees({ recurring: "monthly" }))).toBe(15);
+  });
+
+  it("subtracts each charged fee once, and never a line from tracked work", () => {
+    const line = (id: string, amount: number, extra: object = {}) => ({ id, description: "Work", quantity: 1, rate: amount, amount, sourceType: "manual" as const, ...extra });
+    const charged = { total: 120, subtotal: 120, lateFeeApplications: [{ appliedAt: NOW - 40 * DAY, amount: 10 }] };
+    // The labelled line accounts for the recorded fee, so another line of the same amount is work.
+    const labelled = overdue(75, { ...charged, lineItems: [line("a", 100), line("b", 10), line("f", 10, { description: "Late fee (10%, 31 days overdue)" })] });
+    // The fee was deleted; an hour that happens to cost the same is still work.
+    const tracked = overdue(75, { ...charged, lineItems: [line("a", 110), line("t", 10, { sourceType: "task", sourceId: "t1" })] });
+    const c = fees({ amount: 10, recurring: "monthly" });
+    expect([fee(labelled, c), fee(tracked, c)]).toEqual([11, 12]);
+  });
+
+  it("counts as on only with both fields the server sets", () => {
+    const on = fees().lateFee;
+    expect([on, { ...on, currency: undefined }, { ...on, appliesFrom: undefined }, { ...on, enabled: false }].map(lateFeesOn)).toEqual([true, false, false, false]);
   });
 
   it("does not claim that what is left is a late fee when it only has the same amount", () => {
