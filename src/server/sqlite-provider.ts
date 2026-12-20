@@ -23,7 +23,7 @@ import { mkdirSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { newId, now } from "@/core/id";
-import { normalizeSettings, saveSettings } from "@/core/settings";
+import { normalizeSettings, saveSettings, SettingsRuleError } from "@/core/settings";
 import { DEFAULT_SETTINGS } from "@/core/entities";
 import { nextInvoiceNumber } from "@/core/billing-rules";
 import { settlePlan, type OnlinePayment } from "@/core/dunning";
@@ -939,13 +939,24 @@ export class SqliteStorageProvider implements StorageProvider {
     return DEFAULT_SETTINGS;
   }
 
+  /**
+   * The revision check awaits a hash, so it cannot sit inside a synchronous
+   * transaction. Instead the write happens only if the stored row is still the
+   * text the decision was based on, which makes the check and the write one
+   * step across requests and processes. A save that lost the race is decided
+   * again on what is stored now; a stale revision is then refused.
+   */
   async updateSettings(patch: SettingsPatch): Promise<Settings> {
-    const current = await this.getSettings();
-    const next = await saveSettings(current, patch);
-    this.db
-      .prepare("INSERT OR REPLACE INTO settings (id, data) VALUES (?, ?)")
-      .run("singleton", JSON.stringify(next));
-    return next;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      await this.getSettings(); // the row exists, in its current shape
+      const raw = this.getRow("settings", "singleton")!.data;
+      const next = await saveSettings(normalizeSettings(JSON.parse(raw) as Settings), patch);
+      const { changes } = this.db
+        .prepare("UPDATE settings SET data = ? WHERE id = ? AND data = ?")
+        .run(JSON.stringify(next), "singleton", raw);
+      if (Number(changes) === 1) return next;
+    }
+    throw new SettingsRuleError("These settings kept changing while this was being saved. Nothing was saved. Read them again and try again.", 409);
   }
 
   // -- transactional domain workflows (atomic) ---------------------------

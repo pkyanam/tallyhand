@@ -808,11 +808,26 @@ export class PostgresStorageProvider implements StorageProvider, EncryptedSyncSt
     }
   }
 
+  /**
+   * Read, check and write in one transaction that holds the settings row, as
+   * invoice numbering does (`lockNextNumber`), so a revision is used once and a
+   * save beside it loses nothing. Neon's HTTP driver has no transactions, so
+   * there the three steps are not atomic.
+   */
   async updateSettings(patch: SettingsPatch): Promise<Settings> {
-    const current = await this.getSettings();
-    const next = await saveSettings(current, patch);
-    await this.writeSettingsRow(next);
-    return next;
+    const uid = await this.uid();
+    await this.getSettings(); // the row exists, so that it can be held
+    return this.db.transaction(async (tx) => {
+      const rows = await (tx.select() as unknown as DbQueryBuilder)
+        .from(schema.settings)
+        .where(this.ops.eq(schema.settings.userId, uid))
+        .limit(1)
+        .for("update");
+      const current: Settings = rows[0]?.data ? normalizeSettings(parseSettingsData(rows[0].data)) : { ...DEFAULT_SETTINGS };
+      const next = await saveSettings(current, patch);
+      await this.writeSettingsRowTx(tx, uid, next);
+      return next;
+    });
   }
 
   // -- recurring schedules ------------------------------------------------
