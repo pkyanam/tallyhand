@@ -217,10 +217,10 @@ function share(type: ShareLinkType, target: unknown = targets[type]): string {
 }
 const post = (path: string, body: unknown, headers: Record<string, string> = {}) =>
   new Request(`http://localhost/api/share/${path}`, { method: "POST", headers, body: JSON.stringify(body) });
-const resolve = (token: string) => resolveRoute(new Request("http://localhost/"), { params: { token } });
+const resolve = (token: string) => resolveRoute(new Request("http://localhost/"), { params: Promise.resolve({ token }) });
 /** The token is the visitor's own capability, so it is the one expected secret in the page. */
 async function page(token: string) {
-  const tree = await SharePage({ params: { token } });
+  const tree = await SharePage({ params: Promise.resolve({ token }) });
   const props = componentProps(tree).map((p) => ({ ...(p as object), token: undefined }));
   return { props, html: renderToStaticMarkup(tree).split(token).join("") };
 }
@@ -368,7 +368,7 @@ describe("public actions", () => {
       expect(response.status).toBeGreaterThanOrEqual(500);
       expect(await response.text()).not.toMatch(/PRIVATE|ECONNREFUSED|builtin_users/);
     }
-    expect(renderToStaticMarkup(await SharePage({ params: { token } }))).not.toMatch(/PRIVATE|ECONNREFUSED|builtin_users/);
+    expect(renderToStaticMarkup(await SharePage({ params: Promise.resolve({ token }) }))).not.toMatch(/PRIVATE|ECONNREFUSED|builtin_users/);
   });
 
   it("still explains invalid and revoked links", async () => {

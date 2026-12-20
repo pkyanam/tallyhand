@@ -17,8 +17,9 @@ export const runtime = "nodejs";
  */
 async function POSTHandler(
   req: Request,
-  { params }: { params: { id: string } },
+  ctx: { params: Promise<{ id: string }> },
 ) {
+  const params = await ctx.params;
   const authErr = await requireApiOrSession(req, { preview: true, body: [] });
   if (authErr) return authErr;
   const provider = getServerProvider();

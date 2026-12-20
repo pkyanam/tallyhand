@@ -233,6 +233,7 @@ export function ConnectClient() {
             {loadError === "signed-out" ? (
               <p className="text-sm text-muted-foreground">
                 Sign in to manage API tokens.{" "}
+                {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- full page load on purpose: sign-in state is read by middleware */}
                 <a href="/login" className="underline underline-offset-4">
                   Go to sign in
                 </a>

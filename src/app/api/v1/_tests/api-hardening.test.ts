@@ -43,7 +43,7 @@ import { POST as retainersPost } from "../retainers/route";
 import { GET as openapiGet } from "../openapi.json/route";
 
 function withId(id: string) {
-  return { params: { id } };
+  return { params: Promise.resolve({ id }) };
 }
 
 function postInit(data: unknown, extraHeaders: Record<string, string> = {}): RequestInit {

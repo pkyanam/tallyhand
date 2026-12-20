@@ -5,7 +5,8 @@ import { getServerProviderForUser } from "@/server/provider";
 import { financialContext, financialError, financialPage } from "../../_lib";
 
 export const runtime = "nodejs";
-export const GET = withApiRequestCache(async (req: Request, { params }: { params: { id: string } }) => {
+export const GET = withApiRequestCache(async (req: Request, ctx: { params: Promise<{ id: string }> }) => {
+  const params = await ctx.params;
   try {
     const unread = await refuseUnreadInput(req, { query: ["limit", "cursor"] });
     if (unread) return unread;

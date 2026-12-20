@@ -29,7 +29,7 @@ let db: string;
 beforeAll(() => { db = setupApiEnv(); vi.stubEnv("APP_BASE_URL", "http://localhost"); });
 afterAll(() => { teardownApiEnv(db); vi.unstubAllEnvs(); });
 
-type Handler = (req: Request, ctx: { params: Record<string, string> }) => Promise<Response>;
+type Handler = (req: Request, ctx: { params: Promise<Record<string, string>> }) => Promise<Response>;
 const files = import.meta.glob<Record<string, unknown>>(["/src/app/api/**/route.ts"]);
 /** Routes with no agent or user input to ignore, and why. */
 const EXEMPT: Record<string, string> = {
@@ -42,7 +42,7 @@ const EXEMPT: Record<string, string> = {
 const routes = Object.entries(files)
   .map(([file, load]) => ({ path: file.replace(/^\/src\/app/, "").replace(/\/route\.ts$/, ""), load }))
   .filter(({ path }) => !(path in EXEMPT));
-const context = { params: { id: "missing", key: "missing" } };
+const context = { params: Promise.resolve({ id: "missing", key: "missing" }) };
 let calls = 0;
 const call = async (handler: Handler, path: string, method: string, body?: unknown, headers?: Record<string, string>) =>
   readJson(await handler(makeRequest(path, { method, headers: { "x-tallyhand-sync": "1", "Idempotency-Key": `sweep-${++calls}`, ...headers },

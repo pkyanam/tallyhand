@@ -18,7 +18,7 @@ beforeEach(() => { resetRateLimitsForTests(); vi.spyOn(console, "error").mockImp
 
 const call = (address: string, body: unknown = { token: "t" }) =>
   new Request("http://localhost/", { method: "POST", headers: { "x-forwarded-for": address, "Idempotency-Key": "op" }, body: JSON.stringify(body) });
-const params = { params: { token: "t" } };
+const params = { params: Promise.resolve({ token: "t" }) };
 
 describe("counting", () => {
   it("allows the limit, then refuses until the window ends", () => {

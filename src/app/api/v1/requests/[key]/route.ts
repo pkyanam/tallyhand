@@ -5,7 +5,8 @@ import { convexReceiptKey } from "@/server/convex-idempotency";
 import { recoveryContext, recoveryError } from "@/server/workflow-recovery";
 export const runtime = "nodejs";
 
-async function GETHandler(req: Request, { params }: { params: { key: string } }) {
+async function GETHandler(req: Request, ctx: { params: Promise<{ key: string }> }) {
+  const params = await ctx.params;
   const denied = await requireApiToken(req); if (denied) return denied;
   if (!params.key || params.key.length > 256) return badRequest("Request key must contain 1 to 256 characters");
   try {

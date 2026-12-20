@@ -55,6 +55,7 @@ export default async function LoginPage({
           Tallyhand is running in single-user local mode (TALLY_AUTH=none). Just open the
           app — there are no accounts here.
         </p>
+        {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- full page load on purpose: leaves the login tree cleanly */}
         <a href="/" className="text-sm underline underline-offset-4">
           Go to the dashboard
         </a>

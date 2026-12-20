@@ -16,8 +16,9 @@ function asRecurring(provider: unknown): RecurringCapableProvider {
 
 async function GETHandler(
   req: Request,
-  { params }: { params: { id: string } },
+  ctx: { params: Promise<{ id: string }> },
 ) {
+  const params = await ctx.params;
   const authErr = await requireApiOrSession(req);
   if (authErr) return authErr;
   const schedule = await asRecurring(getServerProvider()).getRecurringSchedule(params.id);
@@ -27,8 +28,9 @@ async function GETHandler(
 
 async function PATCHHandler(
   req: Request,
-  { params }: { params: { id: string } },
+  ctx: { params: Promise<{ id: string }> },
 ) {
+  const params = await ctx.params;
   const authErr = await requireApiOrSession(req);
   if (authErr) return authErr;
   return withIdempotency(req, async () => {
@@ -56,8 +58,9 @@ async function PATCHHandler(
 
 async function DELETEHandler(
   req: Request,
-  { params }: { params: { id: string } },
+  ctx: { params: Promise<{ id: string }> },
 ) {
+  const params = await ctx.params;
   const authErr = await requireApiOrSession(req, { preview: true });
   if (authErr) return authErr;
   const provider = asRecurring(getServerProvider());

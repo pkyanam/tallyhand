@@ -28,7 +28,7 @@ beforeEach(async () => {
   vi.mocked(getShareDeps).mockReturnValue(deps);
 });
 async function share(enabled: boolean) {
-  return POST(new Request(`https://example.test/api/v1/invoices/${invoiceId}/share`, { method: "POST", headers: { "content-type": "application/json", "x-tallyhand-sync": "1" }, body: JSON.stringify({ enabled }) }), { params: { id: invoiceId } });
+  return POST(new Request(`https://example.test/api/v1/invoices/${invoiceId}/share`, { method: "POST", headers: { "content-type": "application/json", "x-tallyhand-sync": "1" }, body: JSON.stringify({ enabled }) }), { params: Promise.resolve({ id: invoiceId }) });
 }
 describe("cloud invoice sharing API with Convex", () => {
   it("generates public invoice/PDF links, disables them and re-enables with a fresh link", async () => {

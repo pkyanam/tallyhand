@@ -24,7 +24,7 @@ export interface Result<T> {
   error?: { code: string; message: string; details?: unknown };
 }
 
-const at = (id: string) => ({ params: { id } });
+const at = (id: string) => ({ params: Promise.resolve({ id }) });
 async function unwrap<T>(res: Response): Promise<Result<T>> {
   const { status, body } = await readJson(res);
   return { status, data: dataOf<T>(body ?? {}), error: (body as { error?: Result<T>["error"] } | null)?.error };

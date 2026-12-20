@@ -106,9 +106,9 @@ export interface ExtensionCrudHandlers {
   list: (req: Request) => Promise<Response>;
   create: (req: Request) => Promise<Response>;
   bulkCreate: (req: Request) => Promise<Response>;
-  get: (req: Request, ctx: { params: { id: string } }) => Promise<Response>;
-  patch: (req: Request, ctx: { params: { id: string } }) => Promise<Response>;
-  remove: (req: Request, ctx: { params: { id: string } }) => Promise<Response>;
+  get: (req: Request, ctx: { params: Promise<{ id: string }> }) => Promise<Response>;
+  patch: (req: Request, ctx: { params: Promise<{ id: string }> }) => Promise<Response>;
+  remove: (req: Request, ctx: { params: Promise<{ id: string }> }) => Promise<Response>;
 }
 
 /* ------------------------------------------------------------------ */
@@ -295,8 +295,9 @@ export function defineExtensionCrud<
 
   async function get(
     req: Request,
-    { params }: { params: { id: string } },
+    ctx: { params: Promise<{ id: string }> },
   ): Promise<Response> {
+    const params = await ctx.params;
     const authErr = await requireApiOrSession(req);
     if (authErr) return authErr;
     const provider = getServerProvider();
@@ -312,8 +313,9 @@ export function defineExtensionCrud<
 
   async function patch(
     req: Request,
-    { params }: { params: { id: string } },
+    ctx: { params: Promise<{ id: string }> },
   ): Promise<Response> {
+    const params = await ctx.params;
     const authErr = await requireApiOrSession(req);
     if (authErr) return authErr;
     return withIdempotency(req, async () => {
@@ -351,8 +353,9 @@ export function defineExtensionCrud<
 
   async function remove(
     req: Request,
-    { params }: { params: { id: string } },
+    ctx: { params: Promise<{ id: string }> },
   ): Promise<Response> {
+    const params = await ctx.params;
     const authErr = await requireApiOrSession(req, { preview: true });
     if (authErr) return authErr;
     const provider = getServerProvider();

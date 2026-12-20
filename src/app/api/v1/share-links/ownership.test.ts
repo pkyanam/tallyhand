@@ -8,12 +8,12 @@ import { GET } from "./[id]/approvals/route";
 beforeEach(() => { fixture.userId = "owner-a"; fixture.revoke.mockClear(); fixture.approvals.mockClear(); });
 it("only exposes or revokes shares owned by the authenticated workspace", async () => {
   const req = new Request("https://fixture.example/api/v1/share-links/fixture");
-  expect((await DELETE(req, { params: { id: "fixture" } })).status).toBe(404);
-  expect((await GET(req, { params: { id: "fixture" } })).status).toBe(404);
+  expect((await DELETE(req, { params: Promise.resolve({ id: "fixture" }) })).status).toBe(404);
+  expect((await GET(req, { params: Promise.resolve({ id: "fixture" }) })).status).toBe(404);
   expect(fixture.revoke).not.toHaveBeenCalled(); expect(fixture.approvals).not.toHaveBeenCalled();
 });
 it("allows the owner to read approvals", async () => {
   fixture.userId = "owner-b";
-  expect((await GET(new Request("https://fixture.example/api/v1/share-links/fixture/approvals"), { params: { id: "fixture" } })).status).toBe(200);
+  expect((await GET(new Request("https://fixture.example/api/v1/share-links/fixture/approvals"), { params: Promise.resolve({ id: "fixture" }) })).status).toBe(200);
   expect(fixture.approvals).toHaveBeenCalledWith("fixture");
 });

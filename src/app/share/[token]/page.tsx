@@ -25,7 +25,8 @@ function ShareError({ title, detail }: { title: string; detail: string }) {
   );
 }
 
-export default async function SharePage({ params }: { params: { token: string } }) {
+export default async function SharePage(props: { params: Promise<{ token: string }> }) {
+  const params = await props.params;
   const { token } = params;
   if (hitRateLimit("shareView", clientAddress(await headers()))) {
     return <ShareError title="Too many requests" detail="Wait a minute, then reload this page." />;

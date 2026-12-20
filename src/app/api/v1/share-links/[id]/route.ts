@@ -4,7 +4,8 @@ import { requireApiToken } from "@/server/auth";
 import { getShareDeps } from "@/lib/share/server-deps";
 import { ok, notFound } from "@/server/http";
 export const runtime = "nodejs";
-async function DELETEHandler(req: Request, { params }: { params: { id: string } }) {
+async function DELETEHandler(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const params = await ctx.params;
   const denied = await requireApiToken(req); if (denied) return denied;
   const owner = getShareDeps().ownerProvider;
   const link = await owner.getShareLinkById(params.id);

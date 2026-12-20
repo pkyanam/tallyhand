@@ -4,7 +4,7 @@ vi.mock("@/app/api/v1/health/route", () => ({ GET: health }));
 vi.mock("@/app/api/v1/tasks/bulk/route", () => ({ POST: async () => Response.json({ data: "bulk" }) }));
 vi.mock("@/app/api/v1/onboarding/route", () => ({ GET: async () => Response.json({ data: { ready: false } }), POST: async (request: Request) => Response.json({ data: { received: await request.json() } }) }));
 vi.mock("@/app/api/v1/changes/route", () => ({ GET: async () => Response.json({ data: { revision: 3 } }) }));
-vi.mock("@/app/api/v1/requests/[key]/route", () => ({ GET: async (_request: Request, context: { params: { key: string } }) => Response.json({ data: { key: context.params.key } }) }));
+vi.mock("@/app/api/v1/requests/[key]/route", () => ({ GET: async (_request: Request, context: { params: Promise<{ key: string }> }) => Response.json({ data: { key: (await context.params).key } }) }));
 import { dispatchWorkspaceApi } from "./internal-api";
 beforeEach(() => { vi.stubEnv("APP_BASE_URL", "https://tally.example"); health.mockClear(); });
 afterEach(() => vi.unstubAllEnvs());

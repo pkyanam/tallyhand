@@ -20,7 +20,7 @@ import { POST as rateCardsPost } from "../rate-cards/route";
 import { PATCH as rateCardPatch } from "../rate-cards/[id]/route";
 
 const missing = "missing_ref_123";
-const ctx = (id: string) => ({ params: { id } });
+const ctx = (id: string) => ({ params: Promise.resolve({ id }) });
 const post = (path: string, body: unknown) => makeRequest(path, { method: "POST", body: jsonBody(body) });
 const patch = (path: string, body: unknown) => makeRequest(path, { method: "PATCH", body: jsonBody(body) });
 

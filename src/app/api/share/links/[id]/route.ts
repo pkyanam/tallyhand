@@ -10,10 +10,8 @@ import { getShareDeps } from "@/lib/share/server-deps";
 
 export const runtime = "nodejs";
 
-export async function DELETE(
-  req: Request,
-  { params }: { params: { id: string } },
-) {
+export async function DELETE(req: Request, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   try {
     await resolveUserId();
   } catch {

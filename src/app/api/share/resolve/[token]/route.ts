@@ -11,12 +11,10 @@ import { resolveShareToken } from "@/lib/share/service";
 
 export const runtime = "nodejs";
 
-export async function GET(
-  req: Request,
-  { params }: { params: { token: string } },
-) {
+export async function GET(req: Request, props: { params: Promise<{ token: string }> }) {
   const limited = limitByAddress("shareView", req.headers);
   if (limited) return limited;
+  const params = await props.params;
   const { token } = params;
   try {
     const deps = getShareDeps();

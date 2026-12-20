@@ -1,5 +1,6 @@
 "use client";
 
+import { use } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useLiveQuery } from "@/lib/data/use-live-query";
@@ -10,11 +11,12 @@ import { Card, CardContent } from "@/components/ui/card";
 import { ClientForm } from "@/components/clients/client-form";
 import { clientRepo } from "@/lib/db/repos";
 
-export default function EditClientPage({
-  params,
-}: {
-  params: { id: string };
-}) {
+export default function EditClientPage(
+  props: {
+    params: Promise<{ id: string }>;
+  }
+) {
+  const params = use(props.params);
   const router = useRouter();
   const client = useLiveQuery(() => clientRepo.get(params.id), [params.id]);
 

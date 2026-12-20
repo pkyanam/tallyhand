@@ -53,11 +53,11 @@ describe("Clerk session settings and invoice actions", () => {
       lineItems: [], subtotal: 0, total: 0, publicToken: `token-${action}`,
     });
     const path = `/api/v1/invoices/${invoice.id}/${action}`;
-    const rejected = await handler(makeRequest(path, { method: "POST", body: "{}" }, false), { params: { id: invoice.id } });
+    const rejected = await handler(makeRequest(path, { method: "POST", body: "{}" }, false), { params: Promise.resolve({ id: invoice.id }) });
     expect(rejected.status).toBe(400);
     const response = await handler(makeRequest(path, {
       method: "POST", headers: { "x-tallyhand-sync": "1" }, body: "{}",
-    }, false), { params: { id: invoice.id } });
+    }, false), { params: Promise.resolve({ id: invoice.id }) });
     expect(response.status).toBe(200);
     expect((await readJson(response)).status).toBe(200);
   });

@@ -36,7 +36,7 @@ import { POST as scheduleRun } from "../recurring-schedules/[id]/run/route";
 import { POST as schedulerRun } from "../scheduler/run/route";
 
 function withId(id: string) {
-  return { params: { id } };
+  return { params: Promise.resolve({ id }) };
 }
 
 function postInit(data: unknown, extraHeaders: Record<string, string> = {}): RequestInit {

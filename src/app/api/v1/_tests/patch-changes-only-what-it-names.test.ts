@@ -45,7 +45,7 @@ describe("recurring schedules", () => {
   afterAll(() => teardownApiEnv(db));
   const lineItems = [{ description: "Monthly fee", quantity: 1, rate: 2000 }];
   const patch = async (id: string, body: object) => {
-    const res = await readJson(await PATCH(makeRequest(`/api/v1/recurring-schedules/${id}`, { method: "PATCH", body: jsonBody(body) }), { params: { id } }));
+    const res = await readJson(await PATCH(makeRequest(`/api/v1/recurring-schedules/${id}`, { method: "PATCH", body: jsonBody(body) }), { params: Promise.resolve({ id }) }));
     expect(res.status).toBe(200);
     return dataOf<RecurringSchedule>(res.body);
   };
@@ -61,7 +61,7 @@ describe("recurring schedules", () => {
     const run = await api.runSchedule(id);
     expect(run.data.skipped).toBeNull();
     expect((await api.getInvoice(run.data.invoiceId!)).data.total).toBe(2000);
-    const stored = await readJson(await GET(makeRequest(`/api/v1/recurring-schedules/${id}`), { params: { id } }));
+    const stored = await readJson(await GET(makeRequest(`/api/v1/recurring-schedules/${id}`), { params: Promise.resolve({ id }) }));
     expect(dataOf<RecurringSchedule>(stored.body).lineItems).toEqual(lineItems);
   });
 

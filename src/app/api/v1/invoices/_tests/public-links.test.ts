@@ -137,7 +137,7 @@ describe("public links", () => {
     const { clientId, projectId } = await seed();
     const task = await seedTask(projectId);
     const { data: inv } = await draft(clientId, [taskLine(task.id)]);
-    const at = { params: { id: inv.id } };
+    const at = { params: Promise.resolve({ id: inv.id }) };
     const post = (body: object) => makeRequest("/api/v1/x", { method: "POST", body: JSON.stringify(body) });
     const ways: [string, () => Promise<{ status: number }>][] = [
       ["create_share_link", () => shareLinks(post({ type: "invoice", target: { invoiceId: inv.id }, confirmPublicSharing: true }))],

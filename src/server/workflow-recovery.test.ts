@@ -20,18 +20,18 @@ describe("workflow recovery", () => {
   });
   it("uses exactly the write claim namespace and marks pending as reconciliation", async () => {
     query.mockResolvedValue({ state: "pending", status: null, createdAt: 123 });
-    const response = await receipt(req("requests/key"), { params: { key: "key" } });
+    const response = await receipt(req("requests/key"), { params: Promise.resolve({ key: "key" }) });
     expect(query).toHaveBeenCalledWith("idempotency:status", { key: createHash("sha256").update(JSON.stringify(["owner-a", "key"])).digest("hex") });
     expect(await response.json()).toEqual({ data: { state: "pending", status: null, createdAt: 123, requiresReconciliation: true } });
     owner.mockResolvedValue("owner-b");
-    await receipt(req("requests/key"), { params: { key: "key" } });
+    await receipt(req("requests/key"), { params: Promise.resolve({ key: "key" }) });
     expect(query.mock.calls[0][1].key).not.toBe(query.mock.calls[1][1].key);
   });
   it("reports absent, unavailable, and unsupported receipts explicitly", async () => {
     query.mockResolvedValue(null);
-    expect((await receipt(req("requests/key"), { params: { key: "key" } })).status).toBe(404);
+    expect((await receipt(req("requests/key"), { params: Promise.resolve({ key: "key" }) })).status).toBe(404);
     query.mockRejectedValue(new Error("secret provider detail"));
-    const unavailable = await receipt(req("requests/key"), { params: { key: "key" } });
+    const unavailable = await receipt(req("requests/key"), { params: Promise.resolve({ key: "key" }) });
     expect(unavailable.status).toBe(503); expect(await unavailable.text()).not.toContain("secret provider detail");
     storage.mockReturnValue("sqlite"); query.mockClear();
     expect((await changes(req("changes"))).status).toBe(501); expect(query).not.toHaveBeenCalled();
@@ -39,7 +39,7 @@ describe("workflow recovery", () => {
   it("requires authentication before querying", async () => {
     auth.mockResolvedValue(new Response(null, { status: 401 }));
     expect((await changes(req("changes"))).status).toBe(401);
-    expect((await receipt(req("requests/key"), { params: { key: "key" } })).status).toBe(401);
+    expect((await receipt(req("requests/key"), { params: Promise.resolve({ key: "key" }) })).status).toBe(401);
     expect(query).not.toHaveBeenCalled();
   });
 });

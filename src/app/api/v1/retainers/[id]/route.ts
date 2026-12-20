@@ -15,8 +15,9 @@ function asRetainers(provider: unknown): RecurringCapableProvider {
 
 async function GETHandler(
   req: Request,
-  { params }: { params: { id: string } },
+  ctx: { params: Promise<{ id: string }> },
 ) {
+  const params = await ctx.params;
   const authErr = await requireApiOrSession(req);
   if (authErr) return authErr;
   const retainer = await asRetainers(getServerProvider()).getRetainer(params.id);
@@ -26,8 +27,9 @@ async function GETHandler(
 
 async function PATCHHandler(
   req: Request,
-  { params }: { params: { id: string } },
+  ctx: { params: Promise<{ id: string }> },
 ) {
+  const params = await ctx.params;
   const authErr = await requireApiOrSession(req);
   if (authErr) return authErr;
   return withIdempotency(req, async () => {
@@ -57,8 +59,9 @@ async function PATCHHandler(
 
 async function DELETEHandler(
   req: Request,
-  { params }: { params: { id: string } },
+  ctx: { params: Promise<{ id: string }> },
 ) {
+  const params = await ctx.params;
   const authErr = await requireApiOrSession(req, { preview: true });
   if (authErr) return authErr;
   const provider = asRetainers(getServerProvider());

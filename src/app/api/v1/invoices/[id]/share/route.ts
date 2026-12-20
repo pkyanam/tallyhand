@@ -5,7 +5,8 @@ import { invoiceLinks, disableInvoiceLinks } from "@/lib/share/invoice-links";
 import { badRequest, notFound, ok } from "@/server/http";
 import { withIdempotency } from "../../../_lib/idempotency";
 export const runtime = "nodejs";
-export const POST = withApiRequestCache(async (req: Request, { params }: { params: { id: string } }) => {
+export const POST = withApiRequestCache(async (req: Request, ctx: { params: Promise<{ id: string }> }) => {
+  const params = await ctx.params;
   const denied = await requireApiOrSession(req, { body: ["enabled"] }); if (denied) return denied;
   const input = await req.clone().json().catch(() => null);
   if (typeof input?.enabled !== "boolean") return badRequest("enabled must be a boolean");

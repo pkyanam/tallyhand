@@ -4,11 +4,12 @@ import {
   tryResolveUserId,
 } from "@/lib/auth/session";
 
-export default async function InvoiceDetailPage({
-  params,
-}: {
-  params: { id: string };
-}) {
+export default async function InvoiceDetailPage(
+  props: {
+    params: Promise<{ id: string }>;
+  }
+) {
+  const params = await props.params;
   // Sharing availability follows the authenticated page request directly.
   // It must not depend on whether encrypted sync happens to be available.
   const userId = await tryResolveUserId();

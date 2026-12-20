@@ -46,7 +46,7 @@ describe("api-tokens routes in single-user local mode", () => {
       new Request("http://localhost:3000/api/v1/api-tokens/tok_x", {
         method: "DELETE",
       }),
-      { params: { id: "tok_x" } },
+      { params: Promise.resolve({ id: "tok_x" }) },
     );
     expect(res.status).toBe(404);
   });

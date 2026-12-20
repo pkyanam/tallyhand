@@ -16,10 +16,8 @@ const PatchBody = z.object({
   disabled: z.boolean().optional(),
 });
 
-export async function PATCH(
-  req: Request,
-  { params }: { params: { id: string } },
-) {
+export async function PATCH(req: Request, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   const ctx = await requireAdmin();
   if (ctx instanceof NextResponse) return ctx;
   const { id } = params;
@@ -57,10 +55,8 @@ export async function PATCH(
   }
 }
 
-export async function DELETE(
-  req: Request,
-  { params }: { params: { id: string } },
-) {
+export async function DELETE(req: Request, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   const ctx = await requireAdmin();
   if (ctx instanceof NextResponse) return ctx;
   const { id } = params;

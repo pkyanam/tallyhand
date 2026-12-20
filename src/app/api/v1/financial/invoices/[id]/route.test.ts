@@ -34,7 +34,7 @@ it("does not expose another account or mode, manual assertions, or unrelated aud
     manualEvidence: [{ id: "manual", note: "private" }],
     audit: { items: [{ id: "ok", detail: { paymentId: "p" } }, { id: "secret", detail: { paymentId: "live" } }], nextCursor: "next" },
   });
-  const response = await GET(new Request("https://example.test"), { params: { id: "invoice" } });
+  const response = await GET(new Request("https://example.test"), { params: Promise.resolve({ id: "invoice" }) });
   const { data } = await response.json();
   expect(data.attempts.map((item: { id: string }) => item.id)).toEqual(["a"]);
   expect(data.payments.map((item: { id: string }) => item.id)).toEqual(["p"]);
@@ -49,11 +49,11 @@ it("projects a real backend manual mark as user evidence without a Stripe receip
     const provider = makeSqliteProvider(join(directory, "store.sqlite"));
     const invoice = await provider.createInvoice({ clientId: "client", invoiceNumber: "MANUAL-1", status: "sent", issueDate: 1, dueDate: 2, lineItems: [], subtotal: 12, total: 12, currency: "EUR" });
     fixture.provider.mockReturnValue(provider);
-    const marked = await markPaid(new Request("https://example.test/api/v1/invoices/manual/paid", { method: "POST" }), { params: { id: invoice.id } });
+    const marked = await markPaid(new Request("https://example.test/api/v1/invoices/manual/paid", { method: "POST" }), { params: Promise.resolve({ id: invoice.id }) });
     expect(marked.status).toBe(200);
     fixture.context.mockResolvedValue({ authority: { kind: "owner" }, workspace: { userId: "local", workspaceId: "local" }, store: { getInvoiceTimeline: fixture.timeline } });
     fixture.timeline.mockResolvedValue({ attempts: [], payments: [], refunds: [], allocations: [], manualEvidence: [], audit: { items: [] } });
-    const response = await GET(new Request("https://example.test"), { params: { id: invoice.id } });
+    const response = await GET(new Request("https://example.test"), { params: Promise.resolve({ id: invoice.id }) });
     const { data } = await response.json();
     expect(data.invoiceStatus).toBe("paid");
     expect(data.manualAssertion).toMatchObject({ source: "manual", actorId: "local", total: 12, currency: "EUR" });
