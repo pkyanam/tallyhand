@@ -25,7 +25,10 @@ async function sent(provider: StorageProvider, invoiceNumber: string, send = tru
   if (send) await provider.markInvoiceSent(invoice);
   return invoice.id;
 }
-const run = async (provider: StorageProvider, opts: object) => runDunning(provider, await provider.getSettings(), opts);
+const run = async (provider: StorageProvider, opts: { now: number; dryRun?: boolean; invoiceIds?: string[] }) => {
+  vi.setSystemTime(opts.now); // Convex does not accept a later date than its own clock
+  return runDunning(provider, await provider.getSettings(), opts);
+};
 const opened = async (name: string) => BACKENDS.find(([n]) => n === name)![1]();
 
 describe.each(["sqlite", "convex"])("runDunning on %s", (name) => {

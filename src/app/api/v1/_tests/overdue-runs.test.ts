@@ -299,6 +299,19 @@ describe.each(["convex", "sqlite"] as const)("overdue runs on %s", (kind) => {
     });
   });
 
+  it.runIf(kind === "convex")("cannot be told that it is later than it is", async () => {
+    const convex = w.convex!;
+    await w.fees();
+    const id = await w.sent(100);
+    w.at(DUE + DAY);
+    // A signed-in browser can call this function itself, with any date.
+    const args = { userId: "local", serverSecret: process.env.TALLY_CONVEX_SERVER_SECRET, id, now: DUE + 400 * DAY, firstRunAt: 0 };
+    const preview = await convex.query(makeFunctionReference<"query">("tally:overduePreview"), args);
+    expect(preview.plan.lateFee).toBeNull();
+    await convex.mutation(makeFunctionReference<"mutation">("tally:overdueSettle"), args);
+    expect(await w.invoice(id)).toMatchObject({ total: 100, overdueNotifiedAt: DUE + DAY });
+  });
+
   describe("an invoice on which nothing is owed", () => {
     const line = (amount: number) => ({ id: "li", description: "Free work", quantity: 1, rate: amount, amount, sourceType: "manual" as const });
     /** Stored directly: the API refuses negative lines, but an imported or older record can have one. */

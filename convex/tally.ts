@@ -681,8 +681,10 @@ async function settleOverdue(ctx: ReadCtx, args: { userId: string; id: string; n
   const doc = await docById(ctx, "invoices", userId, args.id);
   if (!doc) return null;
   const stored = await ctx.db.query("settings").withIndex("by_user", (q) => q.eq("userId", userId)).unique();
+  // A signed-in browser can call this too, so it may not name a later date and charge early.
+  const now = Math.min(args.now, Date.now());
   const { plan, patch } = settlePlan(doc as Invoice, normalize(stored?.data), {
-    now: args.now, firstRunAt: args.firstRunAt, payment: await onlinePayment(ctx, userId, args.id) });
+    now, firstRunAt: args.firstRunAt, payment: await onlinePayment(ctx, userId, args.id) });
   return { doc, plan, patch };
 }
 
