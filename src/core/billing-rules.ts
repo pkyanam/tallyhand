@@ -11,10 +11,10 @@
  *
  * Refusals throw BillingRuleError with a message safe to show a user.
  */
-import type { Expense, Invoice, InvoiceLineItem, Task } from "./entities";
+import type { Expense, Invoice, InvoiceLineItem, Settings, Task } from "./entities";
 import { heldEntries, isRunning, refKey, sourceRefs, type EntryKind, type SourceRef } from "./billable-work";
 import { invoiceFingerprint } from "./financial/snapshot";
-import { invoiceTotals } from "./invoice";
+import { formatInvoiceNumber, invoiceTotals } from "./invoice";
 
 export { heldEntries, refKey, sourceRefs, type EntryKind, type SourceRef };
 
@@ -138,6 +138,23 @@ export function assertNumberFree(invoices: Invoice[], invoiceNumber: string, exc
   if (invoices.some((i) => i.id !== exceptInvoiceId && i.invoiceNumber.trim() === wanted)) {
     throw new BillingRuleError(`Invoice number ${wanted} is already used. Choose a different number.`, 409, { invoiceNumber: wanted });
   }
+}
+
+/**
+ * The next automatic number that no invoice uses, and the settings to store once
+ * it is taken. Storage must read `invoices`, create the invoice and write these
+ * settings in one transaction: then no two invoices share a number, and a
+ * refused invoice uses none up.
+ */
+export function nextInvoiceNumber(settings: Settings, invoices: Pick<Invoice, "invoiceNumber">[]): { invoiceNumber: string; settings: Settings } {
+  const used = new Set(invoices.map((i) => i.invoiceNumber.trim()));
+  let next = settings.invoice.nextNumber;
+  // Each step passes a used number, so this ends after at most one step per invoice.
+  while (used.has(formatInvoiceNumber(settings.invoice.numberPrefix, next).trim())) next++;
+  return {
+    invoiceNumber: formatInvoiceNumber(settings.invoice.numberPrefix, next),
+    settings: { ...settings, invoice: { ...settings.invoice, nextNumber: next + 1 } },
+  };
 }
 
 // -- claims ------------------------------------------------------------------

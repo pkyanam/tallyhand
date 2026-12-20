@@ -72,7 +72,7 @@ export type ExpenseCreateInput = Optional<
 >;
 export type InvoiceCreateInput = Optional<
   Invoice,
-  "id" | "createdAt" | "updatedAt"
+  "id" | "createdAt" | "updatedAt" | "invoiceNumber"
 >;
 
 /**
@@ -93,6 +93,8 @@ export type InvoiceCreateInput = Optional<
  *   safe to call from reactive query callbacks.
  * - `assignNextInvoiceNumber`, `markInvoiceSent`, and `markInvoicePaid` are
  *   multi-entity workflows that MUST be atomic in every implementation.
+ * - `createInvoice` without an `invoiceNumber` takes the next free one
+ *   (`nextInvoiceNumber` in billing-rules) in the same transaction.
  */
 export interface StorageProvider {
   /** Human-readable provider name, e.g. "dexie", "postgres". */
@@ -174,8 +176,9 @@ export interface StorageProvider {
 
   // -- transactional domain workflows (must be atomic) -------------------
   /**
-   * Format the next invoice number from settings, bump the counter, and
-   * persist — atomically, so concurrent callers never receive the same number.
+   * Reserve the next invoice number no invoice uses, atomically, so concurrent
+   * callers never receive the same one. Prefer `createInvoice` without a number:
+   * a number reserved here is used up even if the invoice is then refused.
    */
   assignNextInvoiceNumber(): Promise<string>;
   /**

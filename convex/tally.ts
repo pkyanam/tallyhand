@@ -20,12 +20,11 @@ import { overdueHistory } from "./schema";
 import { DEFAULT_SETTINGS } from "../src/core/entities";
 import { taskPatchSchema } from "../src/server/validation";
 import { mergeSettings, normalizeSettings } from "../src/core/settings";
-import { formatInvoiceNumber } from "../src/core/invoice";
 import type { Invoice } from "../src/core/entities";
 import {
   allowedEntryPatch, allowedInvoicePatch, assertDeletable, assertEntryRemovable, assertNumberFree,
   assertSourcesAvailable, assertTotalsMatch, billingStateFor, BillingRuleError, entryPatchNeedsHolder,
-  heldEntries, refKey, sourceRefs, type EntryKind, type SourceRef,
+  heldEntries, nextInvoiceNumber, refKey, sourceRefs, type EntryKind, type SourceRef,
 } from "../src/core/billing-rules";
 
 /** Normalize persisted settings the same way the Dexie provider does. */
@@ -543,7 +542,8 @@ export const invoicesCreate = mutationGeneric({
     userId: v.string(),
     id: v.string(),
     clientId: v.string(),
-    invoiceNumber: v.string(),
+    /** Absent = take the next free number, in this same transaction. */
+    invoiceNumber: v.optional(v.string()),
     issueDate: v.number(),
     dueDate: v.number(),
     status: v.string(),
@@ -577,11 +577,13 @@ export const invoicesCreate = mutationGeneric({
   handler: async (ctx, args) => {
     const userId = needUser(args.userId);
     const now = Date.now();
+    const invoices = await ownInvoices(ctx, userId);
+    const invoiceNumber = args.invoiceNumber || (await takeInvoiceNumber(ctx, userId, invoices));
     const doc = {
       id: args.id,
       userId,
       clientId: args.clientId,
-      invoiceNumber: args.invoiceNumber,
+      invoiceNumber,
       issueDate: args.issueDate,
       dueDate: args.dueDate,
       status: args.status,
@@ -619,13 +621,12 @@ export const invoicesCreate = mutationGeneric({
     if (await docById(ctx, "invoices", userId, doc.id)) {
       throw new ConvexError({ code: "CONFLICT", message: "Record already exists" });
     }
-    const invoices = await ownInvoices(ctx, userId);
     const refs = sourceRefs(args.lineItems);
     const entries = await entriesFor(ctx, userId, refs);
     enforce(() => {
       if (args.status !== "draft") throw new BillingRuleError("Invoices are always created as drafts", 400);
       assertTotalsMatch(args.lineItems, args);
-      assertNumberFree(invoices, args.invoiceNumber);
+      assertNumberFree(invoices, invoiceNumber);
       assertSourcesAvailable(refs, args.id, invoices, entries);
     });
     await ctx.db.insert("invoices", doc);
@@ -922,24 +923,24 @@ export const retainersRemove = mutationGeneric({
 // transactional workflows (Convex mutations are atomic)
 // ---------------------------------------------------------------------------
 
+/** Reserve the next number none of `invoices` uses. Rolled back with the mutation if it is refused. */
+async function takeInvoiceNumber(ctx: WriteCtx, userId: string, invoices: Invoice[]): Promise<string> {
+  const existing = await ctx.db
+    .query("settings")
+    .withIndex("by_user", (q) => q.eq("userId", userId))
+    .unique();
+  const current = existing ? normalize(existing.data) : { ...DEFAULT_SETTINGS };
+  const { invoiceNumber, settings } = nextInvoiceNumber(current, invoices);
+  if (existing) await ctx.db.patch(existing._id, { data: settings });
+  else await ctx.db.insert("settings", { userId, data: settings });
+  return invoiceNumber;
+}
+
 export const assignInvoiceNumber = mutationGeneric({
   args: { userId: v.string() },
   handler: async (ctx, args) => {
     const userId = needUser(args.userId);
-    const existing = await ctx.db
-      .query("settings")
-      .withIndex("by_user", (q) => q.eq("userId", userId))
-      .unique();
-    const current = existing ? normalize(existing.data) : { ...DEFAULT_SETTINGS };
-    const { numberPrefix, nextNumber } = current.invoice;
-    const result = formatInvoiceNumber(numberPrefix, nextNumber);
-    const updated = {
-      ...current,
-      invoice: { ...current.invoice, nextNumber: nextNumber + 1 },
-    };
-    if (existing) await ctx.db.patch(existing._id, { data: updated });
-    else await ctx.db.insert("settings", { userId, data: updated });
-    return result;
+    return takeInvoiceNumber(ctx, userId, await ownInvoices(ctx, userId));
   },
 });
 

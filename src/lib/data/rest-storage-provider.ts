@@ -1,6 +1,5 @@
 import { DEFAULT_SETTINGS, type Client, type Expense, type ID, type Invoice, type Project, type Settings, type Task } from "@/core/entities";
 import { normalizeSettings } from "@/core/settings";
-import { formatInvoiceNumber } from "@/core/invoice";
 import type { RecurringSchedule, RecurringScheduleCreateInput, RecurringStatus, Retainer, RetainerCreateInput, RetainerStatus } from "@/core/recurring";
 import type { MileageEntry, MileageEntryCreateInput } from "@/core/mileage";
 import type { Contract, ContractCreateInput } from "@/core/contracts";
@@ -176,7 +175,8 @@ export class RestStorageProvider implements StorageProvider {
   updateRetainer(id: ID, patch: Partial<Retainer>) { return this.update(`/retainers/${encodeURIComponent(id)}`, patch); }
   removeRetainer(id: ID) { return this.remove(`/retainers/${encodeURIComponent(id)}`); }
 
-  async assignNextInvoiceNumber() { const settings = await this.getSettings(); const number = formatInvoiceNumber(settings.invoice.numberPrefix, settings.invoice.nextNumber); await this.updateSettings({ invoice: { nextNumber: settings.invoice.nextNumber + 1 } }); return number; }
+  /** Counting here would race the server and could pick a used number; `createInvoice` without one is numbered there. */
+  async assignNextInvoiceNumber(): Promise<string> { throw new NotSupportedError("The server numbers an invoice when it is created."); }
   async markInvoiceSent(invoice: Invoice) { await this.request("POST", `/invoices/${encodeURIComponent(invoice.id)}/send`, {}); notifyDataChanged(); }
   async markInvoicePaid(invoiceId: ID) { await this.request("POST", `/invoices/${encodeURIComponent(invoiceId)}/paid`, {}); notifyDataChanged(); }
 

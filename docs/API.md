@@ -211,7 +211,8 @@ curl -s -X POST $BASE/expenses/bulk -H "$H" -H 'Content-Type: application/json' 
   invoice and cannot be set directly. Once the invoice is sent, the entry's time,
   project, amount and client are locked too.
 - `subtotal`/`total` are optional, and must match the lines when given (400).
-  Invoice numbers are unique (409).
+  Invoice numbers are unique (409). Leave `invoiceNumber` out to get the next one
+  no invoice uses; a refused invoice uses none up.
 - New drafts are priced at the project's rate override, else the rate card in
   force when the work started (project card before client card, matching line
   before card default), else the client's default rate. A card default of 0 means

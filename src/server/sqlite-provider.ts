@@ -25,7 +25,7 @@ import { dirname, join } from "node:path";
 import { newId, now } from "@/core/id";
 import { mergeSettings, normalizeSettings } from "@/core/settings";
 import { DEFAULT_SETTINGS } from "@/core/entities";
-import { formatInvoiceNumber } from "@/core/invoice";
+import { nextInvoiceNumber } from "@/core/billing-rules";
 import type {
   Client,
   Expense,
@@ -523,6 +523,22 @@ export class SqliteStorageProvider implements StorageProvider {
   }
 
   async createInvoice(input: InvoiceCreateInput): Promise<Invoice> {
+    if (!input.invoiceNumber) {
+      return this.transaction(() => this.insertInvoice({ ...input, invoiceNumber: this.takeInvoiceNumber() }));
+    }
+    return this.insertInvoice(input);
+  }
+
+  /** Call inside a transaction. */
+  private takeInvoiceNumber(): string {
+    const stored = this.parse<Settings>(this.getRow("settings", "singleton")) ?? DEFAULT_SETTINGS;
+    const used = this.allRows("invoices", "").map((r) => JSON.parse(r.data) as Invoice);
+    const { invoiceNumber, settings } = nextInvoiceNumber(stored, used);
+    this.db.prepare("INSERT OR REPLACE INTO settings (id, data) VALUES (?, ?)").run("singleton", JSON.stringify(settings));
+    return invoiceNumber;
+  }
+
+  private insertInvoice(input: InvoiceCreateInput): Invoice {
     const ts = now();
     const invoice = {
       id: input.id ?? newId("inv"),
@@ -905,20 +921,7 @@ export class SqliteStorageProvider implements StorageProvider {
 
   // -- transactional domain workflows (atomic) ---------------------------
   async assignNextInvoiceNumber(): Promise<string> {
-    return this.transaction(() => {
-      const existing = this.parse<Settings>(this.getRow("settings", "singleton"));
-      const current: Settings = existing ?? { ...DEFAULT_SETTINGS };
-      const { numberPrefix, nextNumber } = current.invoice;
-      const result = formatInvoiceNumber(numberPrefix, nextNumber);
-      const updated: Settings = {
-        ...current,
-        invoice: { ...current.invoice, nextNumber: nextNumber + 1 },
-      };
-      this.db
-        .prepare("INSERT OR REPLACE INTO settings (id, data) VALUES (?, ?)")
-        .run("singleton", JSON.stringify(updated));
-      return result;
-    });
+    return this.transaction(() => this.takeInvoiceNumber());
   }
 
   async markInvoiceSent(invoice: Invoice): Promise<void> {

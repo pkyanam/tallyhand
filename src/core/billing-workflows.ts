@@ -53,20 +53,10 @@ async function releaseEntries(provider: StorageProvider, invoiceId: ID, stillLis
     if (e.invoiceId === invoiceId && !keep.has(`expense:${e.id}`)) await provider.updateExpense(e.id, billingStateFor(held.get(`expense:${e.id}`)));
 }
 
-/** The next number from settings that no invoice uses yet. */
-async function nextFreeNumber(provider: StorageProvider, invoices: Invoice[]): Promise<string> {
-  const taken = new Set(invoices.map((i) => i.invoiceNumber.trim()));
-  for (let attempt = 0; attempt < 1000; attempt++) {
-    const number = await provider.assignNextInvoiceNumber();
-    if (!taken.has(number.trim())) return number;
-  }
-  throw new BillingRuleError("Could not find a free invoice number. Change the next number in Settings.");
-}
-
-/** Create a draft after checking its number, totals and the work it lists. */
+/** Create a draft after checking its number, totals and the work it lists. Without a number, storage assigns the next free one. */
 export function createDraftInvoice(
   provider: StorageProvider,
-  input: Omit<InvoiceCreateInput, "invoiceNumber"> & { invoiceNumber?: string },
+  input: InvoiceCreateInput,
 ): Promise<Invoice> {
   return exclusively(provider, async () => {
     const invoices = await provider.listInvoices();
@@ -74,7 +64,7 @@ export function createDraftInvoice(
     const given = input.invoiceNumber?.trim();
     if (given) assertNumberFree(invoices, given);
     await assertAvailable(provider, sourceRefs(input.lineItems), undefined, invoices);
-    return provider.createInvoice({ ...input, invoiceNumber: given || (await nextFreeNumber(provider, invoices)) });
+    return provider.createInvoice({ ...input, invoiceNumber: given || undefined });
   });
 }
 

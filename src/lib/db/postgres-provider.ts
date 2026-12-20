@@ -30,7 +30,7 @@
 import { newId, now } from "@/core/id";
 import { mergeSettings, normalizeSettings } from "@/core/settings";
 import { DEFAULT_SETTINGS } from "@/core/entities";
-import { formatInvoiceNumber } from "@/core/invoice";
+import { nextInvoiceNumber } from "@/core/billing-rules";
 import { newShareLinkId } from "@/core/share";
 import type { ShareLinkType } from "@/core/share";
 import { sql } from "drizzle-orm";
@@ -696,8 +696,19 @@ export class PostgresStorageProvider implements StorageProvider, EncryptedSyncSt
 
   async createInvoice(input: InvoiceCreateInput): Promise<Invoice> {
     const uid = await this.uid();
+    if (input.invoiceNumber) return this.insertInvoice(this.db, uid, input);
+    return this.db.transaction(async (tx) => {
+      const { invoiceNumber, settings } = await this.lockNextNumber(tx, uid);
+      const invoice = await this.insertInvoice(tx, uid, { ...input, invoiceNumber });
+      // Last, so that on Neon, which has no transactions, a refused insert still uses no number up.
+      await this.writeSettingsRowTx(tx, uid, settings);
+      return invoice;
+    });
+  }
+
+  private async insertInvoice(db: DbLike, uid: string, input: InvoiceCreateInput): Promise<Invoice> {
     const ts = now();
-    const rows = await (this.db.insert(schema.invoices) as unknown as DbQueryBuilder)
+    const rows = await (db.insert(schema.invoices) as unknown as DbQueryBuilder)
       .values({
         id: input.id ?? newId("inv"),
         userId: uid,
@@ -978,25 +989,26 @@ export class PostgresStorageProvider implements StorageProvider, EncryptedSyncSt
   async assignNextInvoiceNumber(): Promise<string> {
     const uid = await this.uid();
     return this.db.transaction(async (tx) => {
-      const txx = tx as DbLike;
-      const rows = (await (txx.select() as unknown as DbQueryBuilder)
-        .from(schema.settings)
-        .where(this.ops.eq(schema.settings.userId, uid))
-        .limit(1)
-        // Row lock so concurrent callers never receive the same number.
-        .for("update"));
-      const current: Settings = rows[0]?.data
-        ? normalizeSettings(parseSettingsData(rows[0].data))
-        : { ...DEFAULT_SETTINGS };
-      const { numberPrefix, nextNumber } = current.invoice;
-      const result = formatInvoiceNumber(numberPrefix, nextNumber);
-      const updated: Settings = {
-        ...current,
-        invoice: { ...current.invoice, nextNumber: nextNumber + 1 },
-      };
-      await this.writeSettingsRowTx(txx, uid, updated);
-      return result;
+      const { invoiceNumber, settings } = await this.lockNextNumber(tx, uid);
+      await this.writeSettingsRowTx(tx, uid, settings);
+      return invoiceNumber;
     });
+  }
+
+  /** Call inside a transaction: holds the settings row so concurrent callers never get the same number. */
+  private async lockNextNumber(tx: DbLike, uid: string) {
+    const rows = await (tx.select() as unknown as DbQueryBuilder)
+      .from(schema.settings)
+      .where(this.ops.eq(schema.settings.userId, uid))
+      .limit(1)
+      .for("update");
+    const current: Settings = rows[0]?.data
+      ? normalizeSettings(parseSettingsData(rows[0].data))
+      : { ...DEFAULT_SETTINGS };
+    const used = await (tx.select() as unknown as DbQueryBuilder)
+      .from(schema.invoices)
+      .where(this.scope(schema.invoices, uid));
+    return nextInvoiceNumber(current, used.map(toInvoice));
   }
 
   private async writeSettingsRowTx(

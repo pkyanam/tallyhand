@@ -52,7 +52,12 @@ export function memoryPostgres(): DbLike {
   const matching = (table: Table, where: unknown) => rowsOf(table).filter((row) => !where || (where as Test)(row, table));
   const db: DbLike = {
     select: () => chain((p) => matching(p.from as Table, p.where).slice(0, (p.limit as number) ?? Infinity)),
-    insert: (table) => chain((p) => { const row = known(table as Table, p.values as Row); rowsOf(table as Table).push(row); return [row]; }),
+    insert: (table) => chain((p) => {
+      const row = known(table as Table, p.values as Row);
+      if (row.id !== undefined && rowsOf(table as Table).some((other) => other.id === row.id)) throw Object.assign(new Error("duplicate key"), { code: "23505" });
+      rowsOf(table as Table).push(row);
+      return [row];
+    }),
     update: (table) => chain((p) => matching(table as Table, p.where).map((row) => Object.assign(row, known(table as Table, p.set as Row)))),
     delete: (table) => chain((p) => { const gone = new Set(matching(table as Table, p.where)); tables.set(table as Table, rowsOf(table as Table).filter((row) => !gone.has(row))); return []; }),
     transaction: (work) => {

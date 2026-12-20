@@ -130,6 +130,8 @@ function createFakeProvider(): { provider: StorageProvider; state: FakeState } {
         createdAt: ts,
         updatedAt: ts,
         ...input,
+        // Storage numbers an invoice created without one.
+        invoiceNumber: input.invoiceNumber ?? (await provider.assignNextInvoiceNumber()),
       } as Invoice;
       state.invoices.set(inv.id, inv);
       return inv;

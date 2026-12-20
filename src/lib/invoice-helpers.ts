@@ -13,20 +13,16 @@ import type { InvoiceCreateInput } from "@/core/storage";
  * Hook emission for invoice lifecycle events happens here, next to the
  * operation (task/expense hooks live in the repos layer).
  */
-export async function assignNextInvoiceNumber(): Promise<string> {
-  return getStorageProvider().assignNextInvoiceNumber();
-}
-
 /** Signed in, the server enforces the billing rules; stored in this browser, we must. */
 const serverEnforced = () => getStorageProvider().providerName === "rest";
 
 /** Create a draft. Omit `invoiceNumber` to take the next free one. */
 export async function createInvoiceDraft(
-  input: Omit<InvoiceCreateInput, "invoiceNumber"> & { invoiceNumber?: string },
+  input: InvoiceCreateInput,
 ): Promise<Invoice> {
   const provider = getStorageProvider();
   if (!serverEnforced()) return createDraftInvoice(provider, input);
-  return provider.createInvoice({ ...input, invoiceNumber: input.invoiceNumber || (await provider.assignNextInvoiceNumber()) });
+  return provider.createInvoice(input);
 }
 
 /** Save edits; refused when the invoice is sent or paid. */

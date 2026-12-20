@@ -2,7 +2,7 @@ import { getDB } from "./schema";
 import { newId, now } from "@/core/id";
 import { mergeSettings, normalizeSettings } from "@/core/settings";
 import { DEFAULT_SETTINGS } from "@/core/entities";
-import { formatInvoiceNumber } from "@/core/invoice";
+import { nextInvoiceNumber } from "@/core/billing-rules";
 import type {
   Client,
   Expense,
@@ -212,6 +212,11 @@ export class DexieStorageProvider implements StorageProvider {
 
   async createInvoice(input: InvoiceCreateInput): Promise<Invoice> {
     const ts = now();
+    const db = getDB();
+    if (!input.invoiceNumber) {
+      return db.transaction("rw", db.settings, db.invoices, async () =>
+        this.createInvoice({ ...input, invoiceNumber: await this.assignNextInvoiceNumber() }));
+    }
     const invoice: Invoice = {
       id: input.id ?? newId("inv"),
       createdAt: ts,
@@ -488,16 +493,11 @@ export class DexieStorageProvider implements StorageProvider {
   async assignNextInvoiceNumber(): Promise<string> {
     const db = getDB();
     let result = "";
-    await db.transaction("rw", db.settings, async () => {
-      const current =
-        (await db.settings.get("singleton")) ?? { ...DEFAULT_SETTINGS };
-      const { numberPrefix, nextNumber } = current.invoice;
-      result = formatInvoiceNumber(numberPrefix, nextNumber);
-      const updated: Settings = {
-        ...current,
-        invoice: { ...current.invoice, nextNumber: nextNumber + 1 },
-      };
-      await db.settings.put(updated);
+    await db.transaction("rw", db.settings, db.invoices, async () => {
+      const current = (await db.settings.get("singleton")) ?? DEFAULT_SETTINGS;
+      const next = nextInvoiceNumber(current, await db.invoices.toArray());
+      result = next.invoiceNumber;
+      await db.settings.put(next.settings);
     });
     return result;
   }

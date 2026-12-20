@@ -287,7 +287,8 @@ describe("PostgresStorageProvider per-user isolation", () => {
   });
 
   it("runs atomic workflows inside a transaction, still scoped", async () => {
-    const { provider, record } = providerFor(USER_A);
+    const { db, record } = createRecordingDb([{ invoiceNumber: "INV-1" }]);
+    const provider = new PostgresStorageProvider(db, USER_A, fakeOps);
     await provider.markInvoiceSent(MIN_INVOICE);
     await provider.assignNextInvoiceNumber();
 
