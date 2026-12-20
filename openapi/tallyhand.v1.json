@@ -3318,8 +3318,8 @@
     },
     "/dunning/run": {
       "post": {
-        "summary": "Preview or run overdue reminder and late-fee actions",
-        "description": "Use dry_run=true to preview without changes. Actual runs require explicit user approval. OAuth previews must use the query parameter to request only tally:read.",
+        "summary": "Preview or record overdue reminders and late fees",
+        "description": "Records the reminders that are due and adds the late fee that is due to each overdue sent invoice. Sends no messages. Use dry_run=true for the same report without changes. Actual runs require explicit user approval. OAuth previews must use the query parameter to request only tally:read. Repeating a run is safe. A run charges at most the current period's fee, never a past month's, and leaves invoices with a recorded payment or an open checkout alone. Fees are charged only if late fees were turned on with { dunning: { lateFee: { enabled: true } } } since they began to work (GET /settings then shows lateFee.appliesFrom), and only if they fell due after that or after the last change to the terms. Leave invoiceIds out to check every invoice; an empty list is refused.",
         "parameters": [
           {
             "$ref": "#/components/parameters/DryRun"
@@ -3340,6 +3340,7 @@
                   },
                   "invoiceIds": {
                     "type": "array",
+                    "minItems": 1,
                     "items": {
                       "type": "string"
                     }
@@ -3351,7 +3352,7 @@
         },
         "responses": {
           "200": {
-            "description": "Success envelope: { data }"
+            "description": "{ data: { dryRun, enabled, lateFeeStatus: off | paused | on, notice?, invoices: [{ invoiceId, invoiceNumber, remindersRecorded, lateFee, total, skipped: [{ item, reason, message, reminderDay?, nextAt? }] }], reminders, lateFees, newlyOverdue } }. Storage without reminder history (Postgres, Neon) lists due reminders, records nothing and never charges."
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"
@@ -8274,8 +8275,15 @@
                     ]
                   },
                   "maxTotal": {
-                    "type": "number",
-                    "minimum": 0
+                    "anyOf": [
+                      {
+                        "type": "number",
+                        "minimum": 0
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 },
                 "additionalProperties": false

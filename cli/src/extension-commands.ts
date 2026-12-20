@@ -33,7 +33,7 @@ export function registerExtensionCommands(program: Command) {
   action(share.command("create").requiredOption("--input <json>").option("--confirm-public-sharing", "approve public access to this target"), (api, o) => { if (!o.confirmPublicSharing) throw new Error("Requires --confirm-public-sharing after approving the target and audience"); return api.createShare({ ...parse(o.input), confirmPublicSharing: true }); });
   action(share.command("revoke <id>").option("--confirm"), (api, o, a) => { if (!o.confirm) throw new Error("Requires --confirm to revoke access"); return api.revokeShare(a[0]); });
   action(share.command("approvals <id>"), (api, _, a) => api.shareApprovals(a[0]));
-  const reminders = program.command("reminders");
-  action(reminders.command("preview").option("--invoice-ids <json>"), (api, o) => api.dunning({ dryRun: true, invoiceIds: o.invoiceIds ? parse(o.invoiceIds) : undefined }));
-  action(reminders.command("run").requiredOption("--invoice-ids <json>").option("--confirm"), (api, o) => { const ids = parse(o.invoiceIds); if (!o.confirm || !Array.isArray(ids) || ids.length === 0 || ids.some(i => typeof i !== "string")) throw new Error("Preview first, then supply invoice IDs and --confirm"); return api.dunning({ dryRun: false, invoiceIds: ids }); });
+  const reminders = program.command("reminders").description("Record overdue reminders and late fees (sends no messages)");
+  action(reminders.command("preview").description("Show per invoice what a run would record, charge and skip, and why").option("--invoice-ids <json>"), (api, o) => api.dunning({ dryRun: true, invoiceIds: o.invoiceIds ? parse(o.invoiceIds) : undefined }));
+  action(reminders.command("run").description("Record due reminders and add due late fees; reports every result and skip").requiredOption("--invoice-ids <json>").option("--confirm"), (api, o) => { const ids = parse(o.invoiceIds); if (!o.confirm || !Array.isArray(ids) || ids.length === 0 || ids.some(i => typeof i !== "string")) throw new Error("Preview first, then supply invoice IDs and --confirm"); return api.dunning({ dryRun: false, invoiceIds: ids }); });
 }

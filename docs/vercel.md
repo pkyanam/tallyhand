@@ -25,7 +25,8 @@ Audit of this branch against Vercel Hobby serverless constraints:
   (`RecurringSchedulerCheck`: fires on app open, then every 15 min while a
   tab is open, with a localStorage lock). There are also server-side,
   idempotent, token-authed endpoints — `POST /api/v1/scheduler/run` and
-  `POST /api/v1/dunning/run` — ready for a scheduler; see §10.
+  `POST /api/v1/dunning/run` — ready for a scheduler; see §10. Late fees
+  stay paused until you turn them on in Settings.
 - **No Vercel paid add-ons.** The repo references no `@vercel/blob`,
   `@vercel/kv`, or `@vercel/postgres`. Attachments use S3-compatible
   storage (R2 works via `S3_*` env vars); Postgres is plain `pg` +
@@ -246,6 +247,7 @@ errors swallowed). If you want it to run without anyone opening the app:
 - The billing endpoints today are `POST` + `TALLYHAND_API_TOKEN`-authed:
   `POST /api/v1/scheduler/run` (idempotent) and
   `POST /api/v1/dunning/run` (idempotent, supports `?dry_run=true`).
+  See [Reminders and late fees](API.md#reminders-and-late-fees) for what a run does.
 - Free, any-frequency alternative: an external cron such as
   [cron-job.org](https://cron-job.org) (free) `POST`ing to those paths
   with the API-token bearer header — no code changes needed.

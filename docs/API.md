@@ -179,6 +179,44 @@ uninvoiced tasks + expenses into a draft each run instead.
   `timer start` in the CLI creates one; `timer stop` patches `endAt`. Otherwise
   `endAt` must be >= `startAt`.
 
+
+## Reminders and late fees
+
+`POST /api/v1/dunning/run` records the reminders that are due on overdue
+invoices and adds the late fee that is due, if any. It emails no one. Nothing
+in Tallyhand runs it on a timer: you, your agent or your own scheduler do.
+`?dry_run=true` returns the same report and changes nothing. MCP:
+`preview_overdue_reminders`, `run_overdue_reminders`. CLI: `tally reminders`.
+
+**To charge late fees, turn them on in Settings**, or send
+`PATCH /settings {"dunning":{"lateFee":{"enabled":true}}}`. Terms saved before
+fees worked on the hosted service stay paused until you do this. Settings then
+show `lateFee.appliesFrom`.
+
+- Only fees that fall due after `appliesFrom` are charged. It moves forward when
+  you change the terms or turn reminders back on.
+- A fee falls due when the due date and all grace days are over. A due date
+  given without a time zone ends 12 hours later, so it has ended everywhere.
+- A one-time fee is charged once, ever. A monthly fee is charged once per 30
+  days. A run charges only for the 30 days it runs in; a month without a run is
+  not charged later, so schedule a run at least monthly, better daily.
+- A percentage is taken of the invoice without earlier late fees.
+- `maxTotal` limits the fees on one invoice; `null` removes the limit.
+- Flat amounts and the limit are in your default currency. Invoices in another
+  currency get no fee under those terms.
+- Invoices with a recorded payment or an open online checkout are left alone.
+- No fee is charged for a date before the invoice was last sent or changed.
+- Reminders that fell due before your first run are skipped, not recorded.
+
+Each entry in `invoices` lists `remindersRecorded`, `lateFee`, the new `total`
+and `skipped`, with a `reason` code and a `message` for each skip.
+
+**Self-hosting.** SQLite follows the same rules, and late fees already on before
+this version also pause until you turn them on again. Postgres and Neon have no
+place to keep the history: runs there list the due reminders every time, record
+nothing and never charge a fee. Earlier versions added the fee again on every
+run there, so check sent invoices for repeated "Late fee" lines.
+
 ## Bulk import
 
 ```bash
