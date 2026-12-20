@@ -231,18 +231,17 @@ worked on the hosted service stay paused until you do this. Settings then show
   400 that says what to send. Saving other terms, such as the grace days, works
   and leaves the amount as it was.
 - `enabled: false` always turns late fees off.
-- **Reading settings and writing them back.** While fees are off you can send the
-  whole `dunning` group back; unchanged amounts stay as they are. While fees are
-  on, leave out `appliesFrom`, or the request gets a 400. It is safest to send
-  only the fields you change, because `enabled: true` turns late fees on.
-- Invoices with a recorded payment or an open online checkout are left alone. An
-  abandoned checkout counts as open until Tallyhand learns that it expired.
-- A document whose type says credit note, credit memo, pro forma, estimate,
-  quote, receipt or refund gets no reminder and no fee. Types in other languages are not recognized.
-- An invoice with nothing owed gets no reminder and no fee. If only earlier late
-  fees are left on it, it gets no new fee.
-- No fee is charged for a date before the invoice was last sent or changed.
-- Reminders that fell due before your first run are skipped, not recorded.
+- **Fees start only when a save switches `enabled` from false to true.** Sending
+  back the `enabled: true` you read does not start them. Paused terms (saved
+  before fees worked: `enabled` is true but there is no `appliesFrom`) are turned
+  on by sending `enabled: false`, then `enabled: true`. A restored backup turns
+  late fees off.
+- **Reading settings and writing them back** works while fees are off or paused:
+  unchanged amounts and `enabled` stay as they are, and nothing is turned on.
+  While fees are on, leave out `appliesFrom`, or the request gets a 400. It is
+  still safest to send only the fields you change.
+- If a refusal asks for late-fee amounts in a currency, ask the customer for
+  them. Do not resend the numbers you read unless the customer confirms them.
 
 Each entry in `invoices` lists `remindersRecorded`, `lateFee`, the new `total`
 and `skipped`, with a `reason` code and a `message` for each skip.

@@ -38,7 +38,8 @@ describe("late fees in settings", () => {
     expect(screen.getByText(/Late fees are paused.*tick this box to start/)).toBeTruthy();
     expect(screen.getByText("If you turn late fees on: Overdue invoices are charged 1.5% of the invoice total, every 30 days, after 30 grace days, with no maximum.")).toBeTruthy();
     fireEvent.click(box());
-    await waitFor(() => expect(update).toHaveBeenCalledWith({ dunning: { lateFee: { enabled: true, ...DEFAULT_TERMS } } }));
+    // Paused terms are stored as on: the page switches them off, then on.
+    await waitFor(() => expect(update.mock.calls).toEqual([[{ dunning: { lateFee: { enabled: false } } }], [{ dunning: { lateFee: { enabled: true, ...DEFAULT_TERMS } } }]]));
   });
 
   it("shows since when fees apply, and turns them off", () => {

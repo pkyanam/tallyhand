@@ -137,7 +137,11 @@ function LateFeeTerms({ settings }: { settings: Settings }) {
           aria-describedby="latefee-status latefee-charge"
           onCheckedChange={(c) => {
             if (c !== true) void save({ enabled: false });
-            else void save(turnOn);
+            // Paused terms are stored as on, and only a switch from off to on starts fees.
+            else void (async () => {
+              if (feesPaused) await Promise.resolve(settingsRepo.update({ dunning: { lateFee: { enabled: false } } })).catch(() => undefined);
+              await save(turnOn);
+            })();
           }}
           disabled={disabled || cannotTurnOn !== undefined}
         />

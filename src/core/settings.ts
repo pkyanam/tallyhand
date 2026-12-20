@@ -91,7 +91,7 @@ function feeCurrency(was: LateFeePolicy, change: LateFeeChange, today: string): 
   }
   if (named !== undefined || changed.length === 0 || recorded === today) return { currency: recorded };
   if (lateFeesOn(was) && recorded !== undefined) {
-    return { problem: `Your late-fee amounts are in ${recorded}, and your default currency is now ${today}. Say which one the new amount is in: add "currency":"${recorded}" to stay in ${recorded}, or send ${askFor(after, today)}.` };
+    return { problem: `Your late-fee amounts are in ${recorded}, and your default currency is now ${today}. Say which one the new amount is in: add "currency":"${recorded}" to stay in ${recorded}, or send ${askFor(after, today)}. Ask the customer which they mean; do not guess.` };
   }
   return { currency: changed.length === money.length ? today : undefined };
 }
@@ -118,7 +118,9 @@ function trackLateFeeTerms(before: Settings, after: Settings, patch: SettingsPat
   const today = workspaceCurrency(after);
   const { currency } = feeCurrency(was, change, today);
   if (namesMoney(lateFee) && currency !== undefined) lateFee.currency = currency;
-  if (lateFee.enabled && (change.enabled === true || wasOn)) {
+  // Fees start only when a save switches them from off to on. Sending back the
+  // `enabled: true` a read showed (paused terms, a restored workspace) is no switch.
+  if (lateFee.enabled && (wasOn || (change.enabled === true && !was.enabled))) {
     // A plain percentage is in no currency; the field then only says that fees are on.
     if (!namesMoney(lateFee)) lateFee.currency = today;
     const changed = !wasOn || (after.dunning.enabled && !before.dunning.enabled)
@@ -130,9 +132,13 @@ function trackLateFeeTerms(before: Settings, after: Settings, patch: SettingsPat
 
 export const workspaceCurrency = (settings: Settings) => (settings.invoice.defaultCurrency || "USD").toUpperCase();
 
-/** For imported settings: whoever restores them turns late fees on again, seeing the terms. */
+/**
+ * For restored settings: late fees are off, so that whoever restores them turns
+ * them on again, seeing the terms. Off, not paused: a client that reads the
+ * settings and writes them back then sends `enabled: false`.
+ */
 export function pauseLateFees(settings: Settings): Settings {
-  const lateFee = { ...settings.dunning.lateFee };
+  const lateFee = { ...settings.dunning.lateFee, enabled: false };
   delete lateFee.appliesFrom; // `currency` stays: the amounts are still in it
   return { ...settings, dunning: { ...settings.dunning, lateFee } };
 }
@@ -167,9 +173,9 @@ export function lateFeeProblem(current: Settings, patch: SettingsPatch): string 
   const { currency, problem } = feeCurrency(was, change, today);
   if (problem) return problem;
   const after = termsAfter(was, change);
-  if (change.enabled === true && !lateFeesOn(was) && namesMoney(after) && currency !== today) {
+  if (change.enabled === true && !was.enabled && namesMoney(after) && currency !== today) {
     const entered = namesMoney(was) ? was.currency : undefined;
-    return `${entered ? `Your late-fee amounts were entered in ${entered}, and your default currency is now ${today}.` : "The currency your late-fee amounts were entered in is not recorded."} To turn late fees on, send "enabled":true together with ${askFor(after, today)}.`;
+    return `${entered ? `Your late-fee amounts were entered in ${entered}, and your default currency is now ${today}.` : "The currency your late-fee amounts were entered in is not recorded."} Ask the customer what the late-fee amounts are in ${today}; do not send the numbers shown here again unless the customer confirms them in ${today}. Then send "enabled":true together with ${askFor(after, today)}.`;
   }
   return undefined;
 }
@@ -195,6 +201,10 @@ export function lateFeeWarnings(current: Settings, patch: SettingsPatch): string
   const unsaved = -1; // stands for the moment of saving
   const { dunning } = mergeSettings(current, patch, unsaved);
   const { currency } = dunning.lateFee;
+  const was = current.dunning.lateFee;
+  if (patch.dunning?.lateFee?.enabled === true && was.enabled && !lateFeesOn(was)) {
+    return ["Late fees are paused, and sending enabled: true again does not turn them on. To turn them on, send enabled: false, then enabled: true with the terms the customer chose."];
+  }
   if (!dunning.enabled || dunning.lateFee.appliesFrom !== unsaved || currency === undefined) return [];
   const wasOn = current.dunning.enabled && lateFeesOn(current.dunning.lateFee);
   return [`Saving this ${wasOn ? "changes your late fees" : "turns late fees on"}. ${describeLateFee(dunning.lateFee, currency)} Only fees that fall due after you save are charged.`];

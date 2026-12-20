@@ -22,7 +22,7 @@ import { createConvexFinancialStore } from "@/lib/financial/convex-store";
 import { SqliteFinancialStore } from "@/lib/financial/sqlite-store";
 import { makeSqliteProvider, tempDbPath } from "@/server/sqlite-provider";
 import { POST as runRoute } from "../dunning/run/route";
-import { PATCH as settingsRoute } from "../settings/route";
+import { GET as readSettingsRoute, PATCH as settingsRoute } from "../settings/route";
 import { jsonBody, makeRequest, readJson, TEST_TOKEN } from "./helpers";
 
 const modules = import.meta.glob("../../../../../convex/**/*.{ts,js}");
@@ -81,6 +81,16 @@ export async function openWorkspace(kind: "convex" | "sqlite") {
       await provider.updateSettings({}); // make sure there is a record
       if (convex) await convex.run(async (ctx) => { const row = (await ctx.db.query("settings").first())!; await ctx.db.patch(row._id, { data }); });
       else (provider as unknown as { db: { prepare(sql: string): { run(...a: unknown[]): void } } }).db.prepare("UPDATE settings SET data = ?").run(JSON.stringify(data));
+    },
+    /** Read settings through the API, as a script or agent does before writing them back. */
+    async readSettings() {
+      return ((await readJson(await readSettingsRoute(makeRequest("/api/v1/settings")))).body as { data: Settings }).data;
+    },
+    /** Restore the workspace from its own backup, through the real Convex functions. */
+    async restore() {
+      const args = { userId: "local", serverSecret: SECRET };
+      const { bundle, revision } = await convex!.query(makeFunctionReference<"query">("backup:read"), args) as { bundle: object; revision: number };
+      await convex!.mutation(makeFunctionReference<"mutation">("backup:replace"), { ...args, action: "import", confirmation: "REPLACE CLOUD DATA", expectedRevision: revision, bundle });
     },
     /** Save settings through the API. */
     async patchSettings(patch: object, query = "") {

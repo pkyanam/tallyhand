@@ -279,6 +279,35 @@ describe.each(["convex", "sqlite"] as const)("overdue runs on %s", (kind) => {
     });
   });
 
+  describe("late fees saved before this release, which are paused", () => {
+    /** As stored by earlier versions: fees on, nothing saying since when or in which currency. */
+    const paused = async (terms: object) => {
+      const settings = await w.provider.getSettings();
+      await w.storeSettings({ ...settings, dunning: { ...settings.dunning, lateFee: { ...settings.dunning.lateFee, enabled: true, graceDays: 5, recurring: "once", ...terms } } });
+      return w.sent(150);
+    };
+
+    it("are not turned on by writing back the group a read returned", async () => {
+      const id = await paused({ type: "percent", amount: 10 });
+      const { dunning } = await w.readSettings();
+      expect((await w.patchSettings({ dunning: { ...dunning, reminderDays: [10] } })).status).toBe(200);
+      expect((await w.patchSettings({ dunning: { lateFee: { enabled: true } } })).status).toBe(200);
+      w.at(feeDue(5) + DAY);
+      expect(await w.run()).toMatchObject({ lateFeeStatus: "paused", lateFees: [] });
+      expect((await w.invoice(id)).total).toBe(150);
+    });
+
+    it("are turned on by switching them off and on, and the refusal says so", async () => {
+      const id = await paused({ type: "percent", amount: 10 });
+      const preview = await w.patchSettings({ dunning: { lateFee: { enabled: true } } }, "?dry_run=true");
+      expect(preview.warnings).toEqual([expect.stringMatching(/paused.*enabled.*false.*then.*true/i)]);
+      expect((await w.patchSettings({ dunning: { lateFee: { enabled: false } } })).status).toBe(200);
+      expect((await w.patchSettings({ dunning: { lateFee: { enabled: true } } })).status).toBe(200);
+      w.at(feeDue(5) + DAY); await w.run();
+      expect((await w.invoice(id)).total).toBe(165);
+    });
+  });
+
   describe("a late-fee amount nobody confirmed in today's currency", () => {
     /** Flat 2,000 entered in rupees, fees off, default since changed to USD, and a $150 invoice. */
     const stale = async () => {
@@ -641,6 +670,10 @@ describe.each(["convex", "sqlite"] as const)("overdue runs on %s", (kind) => {
       expect((await w.run()).lateFeeStatus).toBe("paused");
       expect(await total(id)).toBe(1000);
 
+      // Sending enabled: true again is no switch; turning them off and on is.
+      await w.settings({ dunning: { lateFee: { enabled: true } } });
+      expect((await w.run()).lateFeeStatus).toBe("paused");
+      await w.settings({ dunning: { lateFee: { enabled: false } } });
       await w.settings({ dunning: { lateFee: { enabled: true } } });
       const first = await w.run();
       expect(first).toMatchObject({ lateFeeStatus: "on", lateFees: [] });
@@ -802,7 +835,25 @@ describe("overdue runs across versions on convex", () => {
     expect((await w.convex!.run((ctx) => ctx.db.query("invoices").first()))?.status).toBe("paid");
   });
 
-  it("keeps history through a backup and restore, and pauses late fees", async () => {
+  it.each([
+    ["a flat $25", { type: "flat", amount: 25 }],
+    ["10 percent", { type: "percent", amount: 10 }],
+    ["10 percent with a $40 cap", { type: "percent", amount: 10, maxTotal: 40 }],
+  ] as const)("does not turn late fees back on after a restore when the settings are read and written back (%s)", async (_terms, terms) => {
+    await w.fees(terms);
+    await w.restore();
+    const id = await w.sent(150);
+    // A script or agent changes only the reminder days, by sending back the group it read.
+    const { dunning } = await w.readSettings();
+    const lateFee = { ...dunning.lateFee };
+    delete lateFee.appliesFrom; // the API refuses it, so a careful client leaves it out
+    expect((await w.patchSettings({ dunning: { ...dunning, lateFee, reminderDays: [10] } })).status).toBe(200);
+    w.at(feeDue(5) + DAY);
+    expect(await w.run()).toMatchObject({ lateFeeStatus: "off", lateFees: [] });
+    expect((await w.invoice(id)).total).toBe(150);
+  });
+
+  it("keeps history through a backup and restore, and turns late fees off", async () => {
     await w.fees();
     const id = await w.sent(100);
     w.at(DUE + 8 * DAY); await w.run();
@@ -812,9 +863,10 @@ describe("overdue runs across versions on convex", () => {
     await w.convex!.mutation(makeFunctionReference<"mutation">("backup:replace"), { ...args, action: "import", confirmation: "REPLACE CLOUD DATA", expectedRevision: revision, bundle });
     expect(await w.invoice(id)).toMatchObject({ lateFeeApplications: before.lateFeeApplications, overdueNotifiedAt: before.overdueNotifiedAt, total: 125 });
     w.at(DUE + 50 * DAY);
-    expect(await w.run()).toMatchObject({ lateFeeStatus: "paused", lateFees: [] });
+    // Restoring turns late fees off: whoever restores turns them on again, seeing the terms.
+    expect(await w.run()).toMatchObject({ lateFeeStatus: "off", lateFees: [] });
     // The amounts are still in the currency they were entered in, so it is kept.
     const { lateFee } = (await w.provider.getSettings()).dunning;
-    expect([lateFee.appliesFrom, lateFee.currency]).toEqual([undefined, "USD"]);
+    expect([lateFee.enabled, lateFee.appliesFrom, lateFee.currency]).toEqual([false, undefined, "USD"]);
   });
 });
