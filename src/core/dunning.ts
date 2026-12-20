@@ -295,8 +295,8 @@ export function firstOverdueRun(invoices: Invoice[]): number | undefined {
   return times.length > 0 ? times.reduce((a, b) => Math.min(a, b)) : undefined;
 }
 
-/** Document types, typed freely by customers, that do not ask for money. */
-const NOT_AN_INVOICE = /\b(credit (note|memo)|pro[ -]?forma|estimate|quote|quotation)\b/i;
+/** Document types, typed freely by customers, that do not ask for money. "Tax invoice / receipt" does. */
+const NOT_AN_INVOICE = /\b(credit[ -]?(note|memo)s?|pro[ -]?forma|estimates?|quotes?|quotations?)\b|^(?!.*invoice).*\b(receipts?|refunds?)\b/i;
 
 /** Everything a run should do to one invoice right now, and what it must not. */
 export function planOverdue(invoice: Invoice, config: DunningConfig, ctx: OverdueContext): OverduePlan {

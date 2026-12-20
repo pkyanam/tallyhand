@@ -365,14 +365,15 @@ describe.each(["convex", "sqlite"] as const)("overdue runs on %s", (kind) => {
   });
 
   describe("documents that do not ask for money", () => {
-    it.each(["Credit note", "CREDIT MEMO", "Pro forma invoice", "Proforma invoice", "Pro-forma", "Estimate", "Quote", "Quotation"])("leaves a %s alone", async (invoiceType) => {
+    it.each(["Credit note", "CREDIT MEMO", "Pro forma invoice", "Proforma invoice", "Pro-forma", "Estimate", "Quote", "Quotation",
+      "Credit-note", "CreditNote", "Credit notes", "CREDIT MEMOS", "Estimates", "Quotes", "Receipt", "Refund"])("leaves a %s alone", async (invoiceType) => {
       await w.fees();
       const id = await w.sent(100, { invoiceType }), before = await w.invoice(id);
       w.at(feeDue(5) + DAY);
       expect(reasons(await w.run(), id)).toEqual(["not_an_invoice"]);
       expect(await w.invoice(id)).toEqual(before);
     });
-    it.each(["Tax invoice", "Rechnung"])("treats a %s as an invoice", async (invoiceType) => {
+    it.each(["Tax invoice", "Rechnung", "Tax invoice / receipt", "Invoice (30-day credit)"])("treats a %s as an invoice", async (invoiceType) => {
       await w.fees();
       const id = await w.sent(100, { invoiceType });
       w.at(feeDue(5) + DAY); await w.run();

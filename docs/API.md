@@ -221,8 +221,8 @@ When you write settings back, send only the fields you change: sending
   that names no currency gets no such fee unless your default currency is USD.
 - Invoices with a recorded payment or an open online checkout are left alone. An
   abandoned checkout counts as open until Tallyhand learns that it expired.
-- A document whose type says credit note, credit memo, pro forma, estimate or
-  quote gets no reminder and no fee. Types in other languages are not recognized.
+- A document whose type says credit note, credit memo, pro forma, estimate,
+  quote, receipt or refund gets no reminder and no fee. Types in other languages are not recognized.
 - An invoice with nothing owed gets no reminder and no fee. If only earlier late
   fees are left on it, it gets no new fee.
 - No fee is charged for a date before the invoice was last sent or changed.
