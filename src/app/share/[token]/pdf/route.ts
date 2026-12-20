@@ -1,9 +1,12 @@
 import { getShareDeps } from "@/lib/share/server-deps";
+import { limitByAddress } from "@/lib/share/rate-limit";
 import { resolveShareToken } from "@/lib/share/service";
 import { invoicePdfResponse } from "@/server/invoice-pdf";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export async function GET(_req: Request, { params }: { params: { token: string } }) {
+export async function GET(req: Request, { params }: { params: { token: string } }) {
+  const limited = limitByAddress("sharePdf", req.headers);
+  if (limited) return limited;
   try {
     const resolved = await resolveShareToken(getShareDeps(), params.token, "invoice");
     if (!resolved.invoice || !resolved.settings) return new Response("PDF unavailable for legacy snapshot links. Create a live invoice link.", { status: 404 });

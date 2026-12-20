@@ -11,6 +11,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getShareDeps } from "@/lib/share/server-deps";
 import { publicShareError } from "@/lib/share/public-view";
+import { hitRateLimit, limitByAddress, tooManyRequests } from "@/lib/share/rate-limit";
 import { resolveShareToken } from "@/lib/share/service";
 import {
   hasSharePaymentHandler,
@@ -22,6 +23,8 @@ export const runtime = "nodejs";
 const Body = z.object({ token: z.string().min(1) });
 
 export async function POST(req: Request) {
+  const limited = limitByAddress("shareAction", req.headers);
+  if (limited) return limited;
   const operationId = req.headers.get("Idempotency-Key");
   if (!operationId || !/^[A-Za-z0-9_-]{1,128}$/.test(operationId)) {
     return NextResponse.json({ error: "A stable Idempotency-Key is required" }, { status: 400 });
@@ -39,6 +42,9 @@ export async function POST(req: Request) {
       { status: 400 },
     );
   }
+  // Also per link: each request may open a checkout session with the provider.
+  const wait = hitRateLimit("shareAction", parsed.data.token.slice(-64));
+  if (wait) return tooManyRequests(wait);
   if (!hasSharePaymentHandler()) {
     return NextResponse.json(
       { error: "Payments are not configured for this Tallyhand instance." },

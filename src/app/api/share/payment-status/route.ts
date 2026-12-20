@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { resolveShareToken } from "@/lib/share/service";
+import { limitByAddress } from "@/lib/share/rate-limit";
 import { getShareDeps } from "@/lib/share/server-deps";
 import { getFinancialStore } from "@/server/financial-store";
 
@@ -8,6 +9,8 @@ const Body = z.object({ token: z.string().min(1).max(4096) }).strict();
 
 /** A customer capability exposes only its invoice's collection and receipts. */
 export async function POST(req: Request) {
+  const limited = limitByAddress("paymentStatus", req.headers);
+  if (limited) return limited;
   const input = Body.safeParse(await req.json().catch(() => null));
   if (!input.success)
     return Response.json(

@@ -3,6 +3,8 @@ import { join } from "node:path";
 import { ok } from "@/server/http";
 
 export const runtime = "nodejs";
+// Answer from a running server: a prerendered file says "ok" even when none is.
+export const dynamic = "force-dynamic";
 
 function appVersion(): string {
   try {
@@ -17,5 +19,7 @@ function appVersion(): string {
 
 /** Liveness probe. No auth — used by uptime checks and deploy verification. */
 export async function GET() {
-  return ok({ status: "ok", version: appVersion() });
+  const response = ok({ status: "ok", version: appVersion() });
+  response.headers.set("Cache-Control", "no-store");
+  return response;
 }

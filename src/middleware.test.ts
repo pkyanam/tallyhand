@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NextFetchEvent, NextRequest } from "next/server";
-import middleware from "./middleware";
+import middleware, { config } from "./middleware";
 
 const clerkState = vi.hoisted(() => ({ userId: null as string | null, protectCalls: 0, middlewareCalls: 0 }));
 const modeState = vi.hoisted(() => ({ authMode: "clerk" as "clerk" | "builtin" | "none" }));
@@ -209,5 +209,43 @@ describe("public policy and support pages", () => {
       expect(response.headers.get("x-middleware-next")).toBe("1");
     }
     expect(clerkState.middlewareCalls).toBe(0);
+  });
+});
+
+describe("signed-out visitors in builtin mode", () => {
+  beforeEach(() => { modeState.authMode = "builtin"; });
+
+  it.each(["/share/th1.body.signature", "/share/th1.body.signature/pdf", "/api/share/resolve/th1.body.signature", "/api/share/approve", "/api/share/pay", "/api/share/payment-status", "/pricing", "/login", "/api/auth/builtin/verify", "/api/health", "/api/v1/sync/status"])("can reach %s", async path => {
+    const response = await invoke(fakeReq(path));
+    expect(response.status).toBe(200);
+    expect(response.headers.get("x-middleware-next")).toBe("1");
+  });
+
+  it.each(["/api/share/links", "/api/share/links/shl_1", "/api/share/payment-status-export", "/api/v1/sync/pull", "/api/v1/settings", "/api/admin/users"])("cannot reach %s", async path => {
+    expect((await invoke(fakeReq(path))).status).toBe(401);
+  });
+
+  it("are sent to sign in from app pages", async () => {
+    expect((await invoke(fakeReq("/dashboard"))).headers.get("location")).toBe("https://app.example/login?next=%2Fdashboard");
+  });
+});
+
+describe("security headers", () => {
+  it.each([
+    ["clerk", "/"], ["clerk", "/share/th1.body.signature"], ["clerk", "/api/v1/clients"], ["builtin", "/dashboard"], ["builtin", "/api/v1/clients"], ["none", "/dashboard"],
+  ] as const)("are set in %s mode on %s", async (mode, path) => {
+    modeState.authMode = mode;
+    const { headers } = await invoke(fakeReq(path));
+    expect(headers.get("x-frame-options")).toBe("DENY");
+    expect(headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
+    expect(headers.get("x-content-type-options")).toBe("nosniff");
+    expect(headers.get("referrer-policy")).toBe("strict-origin-when-cross-origin");
+    expect(headers.get("x-robots-tag")).toBe(path.startsWith("/share/") ? "noindex, nofollow" : null);
+  });
+
+  it("cover share links, whose tokens contain dots", () => {
+    const [general, ...rest] = config.matcher;
+    expect(new RegExp(`^${general}$`).test("/share/th1.body.signature")).toBe(false);
+    expect(rest).toEqual(["/share/:path*", "/api/share/:path*"]);
   });
 });

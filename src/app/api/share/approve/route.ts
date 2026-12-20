@@ -7,6 +7,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getShareDeps } from "@/lib/share/server-deps";
 import { publicShareError } from "@/lib/share/public-view";
+import { limitByAddress } from "@/lib/share/rate-limit";
 import { approveTimesheet } from "@/lib/share/service";
 
 export const runtime = "nodejs";
@@ -18,6 +19,8 @@ const Body = z.object({
 });
 
 export async function POST(req: Request) {
+  const limited = limitByAddress("shareAction", req.headers);
+  if (limited) return limited;
   let body: unknown;
   try {
     body = await req.json();

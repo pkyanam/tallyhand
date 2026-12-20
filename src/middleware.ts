@@ -22,6 +22,8 @@
  * Public (never gated): landing page, login page, builtin auth endpoints,
  * Clerk's own /sign-in catch-alls (if used), public share pages + their
  * resolution/approval/payment APIs, and the legacy local invoice-public route.
+ *
+ * Every response that passes through here also gets SECURITY_HEADERS.
  */
 import { NextResponse } from "next/server";
 import type { NextFetchEvent, NextRequest } from "next/server";
@@ -31,7 +33,7 @@ import { LOCAL_CHOICE_COOKIE } from "@/lib/landing";
 const PUBLIC_PATHS: RegExp[] = [
   /^\/$/,
   /^\/docs(\/.*)?$/,
-  /^\/(privacy|terms|support)\/?$/,
+  /^\/(privacy|terms|support|pricing)\/?$/,
   /^\/(?:installer\/)?setup\.sh$/,
   /^\/llms\.txt$/,
   /^\/(?:SKILL\.md|robots\.txt|sitemap\.xml)$/,
@@ -41,7 +43,7 @@ const PUBLIC_PATHS: RegExp[] = [
   /^\/sign-in(\/.*)?$/,
   /^\/sign-up(\/.*)?$/,
   /^\/share(\/.*)?$/,
-  /^\/api\/share\/(resolve|approve|pay)(\/.*)?$/,
+  /^\/api\/share\/(resolve|approve|pay|payment-status)(\/.*)?$/,
   /^\/api\/auth(\/.*)?$/,
   // Public liveness/configuration probes never return workspace data.
   /^\/api\/(?:v1\/)?health$/,
@@ -49,6 +51,28 @@ const PUBLIC_PATHS: RegExp[] = [
   /^\/api\/v1\/openapi\.json$/,
   /^\/invoice\/public(\/.*)?$/,
 ];
+
+/**
+ * The part of a content security policy that cannot break a page: nobody may
+ * frame the app, inject a <base>, or load plugins. It deliberately has no
+ * script-src, style-src or connect-src. Next.js and next-themes emit inline
+ * scripts, and Clerk, Convex and checkout load from configured hosts, so a
+ * strict policy needs per-request nonces and a check in a real browser first.
+ */
+const SECURITY_HEADERS: Record<string, string> = {
+  "Content-Security-Policy": "frame-ancestors 'none'; base-uri 'self'; object-src 'none'",
+  "X-Frame-Options": "DENY",
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "strict-origin-when-cross-origin",
+  "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+};
+
+function secure(response: Response, pathname: string): Response {
+  for (const [name, value] of Object.entries(SECURITY_HEADERS)) response.headers.set(name, value);
+  // A share link is a secret address: keep it out of search results.
+  if (/^\/(api\/)?share\//.test(pathname)) response.headers.set("X-Robots-Tag", "noindex, nofollow");
+  return response;
+}
 
 function isPublic(pathname: string): boolean {
   return PUBLIC_PATHS.some((re) => re.test(pathname));
@@ -79,6 +103,10 @@ function apiOAuthChallengeHeaders(pathname: string): Record<string, string> | un
 }
 
 export default async function middleware(req: NextRequest, event: NextFetchEvent) {
+  return secure((await route(req, event)) ?? NextResponse.next(), req.nextUrl.pathname);
+}
+
+async function route(req: NextRequest, event: NextFetchEvent): Promise<Response | null | undefined | void> {
   const authMode = effectiveAuth({
     TALLY_AUTH: process.env.TALLY_AUTH,
     CLERK_PUBLISHABLE_KEY: process.env.CLERK_PUBLISHABLE_KEY,
@@ -159,6 +187,8 @@ export default async function middleware(req: NextRequest, event: NextFetchEvent
   }
 
   if (authMode === "builtin") {
+    // Documented as needing no sign-in; it answers `signedIn: false` by itself.
+    if (pathname === "/api/v1/sync/status") return NextResponse.next();
     const session = req.cookies.get("tally_session")?.value;
     // Any bearer token passes middleware; the route verifies it
     // (shared env token or personal thp_… token) via resolveUserId().
@@ -177,5 +207,10 @@ export default async function middleware(req: NextRequest, event: NextFetchEvent
 }
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|.*\\..*).*)"],
+  matcher: [
+    "/((?!_next/static|_next/image|favicon.ico|.*\\..*).*)",
+    // Share tokens contain dots, which the pattern above takes for a file name.
+    "/share/:path*",
+    "/api/share/:path*",
+  ],
 };

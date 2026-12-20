@@ -14,8 +14,17 @@ import { tryResolveSyncUserId } from "@/lib/auth/session";
 import { isEncryptedSyncStore } from "@/lib/db/sync-store";
 
 export const runtime = "nodejs";
+// Storage, sign-in mode and session are all runtime facts, never build output.
+export const dynamic = "force-dynamic";
+export const fetchCache = "force-no-store";
 
 export async function GET() {
+  const response = await syncStatus();
+  response.headers.set("Cache-Control", "private, no-store");
+  return response;
+}
+
+async function syncStatus(): Promise<Response> {
   const userId = await tryResolveSyncUserId();
   const { storage } = getConfig();
   const base = {

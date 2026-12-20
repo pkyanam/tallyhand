@@ -6,14 +6,17 @@
 import { NextResponse } from "next/server";
 import { getShareDeps } from "@/lib/share/server-deps";
 import { publicShareError, toPublicShare } from "@/lib/share/public-view";
+import { limitByAddress } from "@/lib/share/rate-limit";
 import { resolveShareToken } from "@/lib/share/service";
 
 export const runtime = "nodejs";
 
 export async function GET(
-  _req: Request,
+  req: Request,
   { params }: { params: { token: string } },
 ) {
+  const limited = limitByAddress("shareView", req.headers);
+  if (limited) return limited;
   const { token } = params;
   try {
     const deps = getShareDeps();

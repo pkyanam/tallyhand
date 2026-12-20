@@ -4,8 +4,10 @@
  * estimate views; the timesheet view includes the "Approve hours" action
  * and the invoice view includes the Pay button (payment plugin slot stub).
  */
+import { headers } from "next/headers";
 import { getShareDeps } from "@/lib/share/server-deps";
 import { publicShareError, toPublicShare, type PublicShare } from "@/lib/share/public-view";
+import { clientAddress, hitRateLimit } from "@/lib/share/rate-limit";
 import { resolveShareToken } from "@/lib/share/service";
 import { hasSharePaymentHandler } from "@/lib/share/payment-slot";
 import { EstimateShareView, InvoiceShareView, TimesheetShareView } from "./share-views";
@@ -25,6 +27,9 @@ function ShareError({ title, detail }: { title: string; detail: string }) {
 
 export default async function SharePage({ params }: { params: { token: string } }) {
   const { token } = params;
+  if (hitRateLimit("shareView", clientAddress(await headers()))) {
+    return <ShareError title="Too many requests" detail="Wait a minute, then reload this page." />;
+  }
   // The views below are client components: every prop they receive is written
   // into the page source, so they only ever get the visitor-safe shape.
   let share: PublicShare;

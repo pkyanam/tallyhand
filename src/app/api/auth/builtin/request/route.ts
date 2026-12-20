@@ -11,6 +11,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { parseAuth } from "@/lib/mode";
+import { hitRateLimit, limitByAddress, tooManyRequests } from "@/lib/share/rate-limit";
 import { magicLinksAreEmailed, normalizeEmail, requestMagicLink } from "@/lib/auth/builtin";
 
 export const runtime = "nodejs";
@@ -24,6 +25,8 @@ export async function POST(req: Request) {
   if (parseAuth() !== "builtin") {
     return NextResponse.json({ error: "Builtin auth is not enabled" }, { status: 404 });
   }
+  const limited = limitByAddress("signInPerAddress", req.headers);
+  if (limited) return limited;
   let body: unknown;
   try {
     body = await req.json();
@@ -38,6 +41,9 @@ export async function POST(req: Request) {
   if (!email) {
     return NextResponse.json({ error: "Invalid email address" }, { status: 400 });
   }
+  // Counted whether or not the address has an account, so a refusal says nothing.
+  const wait = hitRateLimit("signInPerEmail", email);
+  if (wait) return tooManyRequests(wait);
   try {
     await Promise.all([
       requestMagicLink(email),

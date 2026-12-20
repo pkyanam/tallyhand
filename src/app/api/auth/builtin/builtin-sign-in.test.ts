@@ -9,6 +9,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetBuiltinPoolForTests, verifyBuiltinSession } from "@/lib/auth/builtin";
+import { resetRateLimitsForTests } from "@/lib/share/rate-limit";
 import { POST as requestLink } from "./request/route";
 import * as verifyRoute from "./verify/route";
 
@@ -45,6 +46,7 @@ beforeEach(() => {
   state.db = db;
   state.error = null;
   resetBuiltinPoolForTests();
+  resetRateLimitsForTests();
   links = [];
   vi.spyOn(console, "log").mockImplementation((line: string) => { links.push(String(line).split(": ").pop()!); });
   vi.spyOn(console, "error").mockImplementation(() => {});

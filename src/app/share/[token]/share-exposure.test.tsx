@@ -17,11 +17,13 @@ import { POST as statusRoute } from "@/app/api/share/payment-status/route";
 import { DEFAULT_SETTINGS, type Client, type Invoice, type InvoiceLineItem, type Project, type Settings, type Task } from "@/core/entities";
 import { signShareToken, type ShareLinkType } from "@/core/share";
 import type { ShareLinkRow } from "@/lib/db/hosted-types";
+import { resetRateLimitsForTests } from "@/lib/share/rate-limit";
 import { SHARE_TYPES } from "@/lib/share/service";
 import { onSharePaymentRequested, resetSharePaymentHandlerForTests } from "@/lib/share/payment-slot";
 import SharePage from "./page";
 
 const mocks = vi.hoisted(() => ({ deps: undefined as unknown, timeline: undefined as unknown }));
+vi.mock("next/headers", () => ({ headers: () => new Headers() }));
 vi.mock("@/lib/share/server-deps", () => ({
   getShareDeps: () => {
     if (mocks.deps instanceof Error) throw mocks.deps;
@@ -217,6 +219,7 @@ async function page(token: string) {
 }
 
 beforeEach(() => {
+  resetRateLimitsForTests();
   tasks = [
     task({}),
     task({ id: "PRIVATE-running", name: "PRIVATE running timer", startAt: WEEK + 30 * HOUR, endAt: 0, durationMinutes: 0 }),
