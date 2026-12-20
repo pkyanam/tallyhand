@@ -16,6 +16,7 @@ import {
 } from "convex/server";
 import { v, ConvexError } from "convex/values";
 import { ownerQuery as queryGeneric, ownerMutation as mutationGeneric, serverQuery, serverMutation } from "./access";
+import { overdueHistory } from "./schema";
 import { DEFAULT_SETTINGS } from "../src/core/entities";
 import { taskPatchSchema } from "../src/server/validation";
 import { mergeSettings, normalizeSettings } from "../src/core/settings";
@@ -571,6 +572,7 @@ export const invoicesCreate = mutationGeneric({
     qrDescription: v.optional(v.string()),
     amountInWords: v.optional(v.boolean()),
     template: v.optional(v.string()),
+    ...overdueHistory,
   },
   handler: async (ctx, args) => {
     const userId = needUser(args.userId);
@@ -608,6 +610,9 @@ export const invoicesCreate = mutationGeneric({
       ...(args.qrDescription !== undefined ? { qrDescription: args.qrDescription } : {}),
       ...(args.amountInWords !== undefined ? { amountInWords: args.amountInWords } : {}),
       ...(args.template !== undefined ? { template: args.template } : {}),
+      ...(args.reminderLog !== undefined ? { reminderLog: args.reminderLog } : {}),
+      ...(args.lateFeeApplications !== undefined ? { lateFeeApplications: args.lateFeeApplications } : {}),
+      ...(args.overdueNotifiedAt !== undefined ? { overdueNotifiedAt: args.overdueNotifiedAt } : {}),
       createdAt: args.createdAt ?? now,
       updatedAt: args.updatedAt ?? now,
     };
