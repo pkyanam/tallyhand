@@ -20,6 +20,26 @@ describe("capability operation requests", () => {
     await expect(requestOperation(unavailable, { operationId: "update_client", params: { id: "c1" }, dryRun: true }, "tally:read")).rejects.toThrow();
     expect(unavailable.requestWorkspaceOperation).not.toHaveBeenCalled();
   });
+  it("sends nothing when body is not an object or array, and says what to do instead", async () => {
+    for (const [body, said] of [
+      ['{"name":"Studio"}', /pass body as an object, not a string/i],
+      [null, /leave body out when the operation takes none; otherwise pass it as an object/i],
+      [7, /leave body out when the operation takes none; otherwise pass it as an object/i],
+      [true, /leave body out when the operation takes none; otherwise pass it as an object/i],
+    ] as const) {
+      const api = backend();
+      const refused = requestOperation(api, { operationId: "update_client", params: { id: "c1" }, body }, "tally:write");
+      await expect(refused, JSON.stringify(body)).rejects.toThrow(said);
+      await expect(refused).rejects.not.toThrow(/invoiceIds/);
+      expect(api.requestWorkspaceOperation).not.toHaveBeenCalled();
+    }
+    // Objects, and arrays for the bulk routes, are passed on.
+    for (const body of [{ name: "Studio" }, [{ name: "A" }]]) {
+      const api = backend();
+      await requestOperation(api, { operationId: "update_client", params: { id: "c1" }, body }, "tally:write");
+      expect(api.requestWorkspaceOperation).toHaveBeenCalledOnce();
+    }
+  });
   it("rejects wrong scopes, unsupported capabilities, and invalid parameters without requests", async () => {
     for (const [changes, input, scope] of [
       [{}, { params: { id: "c1" } }, "tally:read"],

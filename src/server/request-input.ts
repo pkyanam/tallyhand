@@ -58,7 +58,9 @@ export function repeatedField(text: string): string | undefined {
       while (end < text.length && text[end] !== '"') end += text[end] === "\\" ? 2 : 1;
       const keys = objects.at(-1);
       // A string is a key when the next character that is not white space is a colon.
-      if (keys && /^\s*:/.test(text.slice(end + 1, end + 64))) {
+      let next = end + 1;
+      while (next < text.length && /\s/.test(text[next])) next++;
+      if (keys && text[next] === ":") {
         const key = JSON.parse(text.slice(i, end + 1)) as string;
         if (keys.has(key)) return key;
         keys.add(key);
