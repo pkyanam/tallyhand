@@ -37,10 +37,14 @@ export async function requestOperation(api: Api, input: unknown, scope: Workspac
   const capabilities = await api.capabilities();
   const operation = capabilities.operations?.find((item: any) => item.operationId === args.operationId);
   if (!operation) throw new Error("Unknown operationId; inspect capabilities.operations");
+  if (args.dryRun === true && !operation.dryRun) throw new Error(`${args.operationId} has no preview; nothing was sent. Check the request with the user, then repeat it without dryRun to perform it.`);
   const requiredScope = args.dryRun === true ? operation.dryRunRequiredScope ?? operation.requiredScope : operation.requiredScope;
   const allowedNow = args.dryRun === true ? operation.dryRunAllowedNow ?? operation.allowedNow : operation.allowedNow;
   if (requiredScope !== scope) throw new Error(`Use the operation tool matching its required scope: ${requiredScope}`);
-  if (allowedNow === false || operation.supportedByBackend === false) throw new Error(operation.authorizationReason ?? "Operation is unavailable for this caller");
+  if (allowedNow === false || operation.supportedByBackend === false) {
+    if (args.dryRun === true && operation.allowedNow !== false) throw new Error(`Previewing ${args.operationId} needs the ${requiredScope} scope, which this connection lacks; nothing was sent`);
+    throw new Error(operation.authorizationReason ?? "Operation is unavailable for this caller");
+  }
   const own = "Pass dryRun as its own argument beside operationId. Nothing was sent.";
   const names = [...String(operation.path).matchAll(/\{([^}]+)\}/g)].map(match => match[1]);
   for (const name of Object.keys(args.params)) {
@@ -56,6 +60,5 @@ export async function requestOperation(api: Api, input: unknown, scope: Workspac
     return encodeURIComponent(value);
   });
   if (!path.startsWith("/api/v1/")) throw new Error("Unsupported operation destination");
-  if (args.dryRun !== undefined && !operation.dryRun) throw new Error("This operation does not support dry-run; no request was sent");
-  return api.requestWorkspaceOperation({ method: operation.method, path, body: args.body, query: args.query, dryRun: args.dryRun, idempotencyKey: args.idempotencyKey });
+  return api.requestWorkspaceOperation({ method: operation.method, path, body: args.body, query: args.query, dryRun: operation.dryRun ? args.dryRun : undefined, idempotencyKey: args.idempotencyKey });
 }

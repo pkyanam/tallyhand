@@ -1,7 +1,7 @@
 /** Compact, typed tools over the same account-scoped API used by the CLI. */
 import { McpServer, type ServerContext, type CallToolResult } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { ApiError } from "./client.js";
+import { toolError } from "./tool-errors.js";
 import type { Api } from "./commands.js";
 import { extensionModels, extensionEntityNames } from "./extension-models.js";
 import { toolInput } from "./mcp-server.js";
@@ -14,7 +14,7 @@ export function registerExtendedTools(server: McpServer, api: Api, options: McpA
       const denied = toolAuthError(options, scope, ctx); if (denied) return denied;
       ctx.mcpReq.signal.throwIfAborted();
       try { return result(await run(args)); }
-      catch (e) { return { ...result({ error: { code: e instanceof ApiError ? e.code : "operation_failed", message: e instanceof Error ? e.message : "Operation failed", ...(e instanceof ApiError && e.details !== undefined ? { details: e.details } : {}) } }), isError: true }; }
+      catch (e) { return toolError(e); }
     });
   }
   const id = z.string().min(1);

@@ -12,7 +12,9 @@ import { z } from "zod";
 
 /** Millisecond epoch or date string → ms number. */
 const dateMs = z
-  .union([z.number().int(), z.string().min(1)])
+  .union([z.number().int(), z.string().min(1)], {
+    error: (issue) => `${issue.input === undefined ? "a date is required" : "expected a date"}: milliseconds, or text such as 2026-12-20`,
+  })
   .transform((value, ctx) => {
     if (typeof value === "number") return value;
     const ms = Date.parse(value);

@@ -5,6 +5,7 @@ import { financialOperationSchema, requestFinancialOperation, operationInputSche
 import { getOnboarding, setupWorkspace, workspaceSetupSchema, setupIntentSchema } from "./onboarding.js";
 import { z } from "zod";
 import { toolInput } from "./mcp-server.js";
+import { toolError } from "./tool-errors.js";
 import { CLI_MCP_PARITY, LOCAL_ONLY_COMMANDS } from "./mcp-parity.js";
 import { buildExport, type Api } from "./commands.js";
 
@@ -12,6 +13,11 @@ const result = (data: unknown): CallToolResult => ({
   structuredContent: { data: JSON.parse(JSON.stringify(data ?? null)) },
   content: [{ type: "text", text: JSON.stringify(data ?? null) }],
 });
+
+/** Report a refusal with its code and details; a bare throw would lose them. */
+const answer = async (work: () => Promise<CallToolResult>): Promise<CallToolResult> => {
+  try { return await work(); } catch (e) { return toolError(e); }
+};
 
 export function registerWorkspaceFeatures(server: McpServer, api: Api, options: McpAuthOptions) {
   server.registerTool("request_financial_operation", {
@@ -24,7 +30,7 @@ export function registerWorkspaceFeatures(server: McpServer, api: Api, options: 
   }, async (args, ctx) => {
     const denied = toolAuthError(options, "tally:read", ctx);
     if (denied) return denied;
-    return result(await requestFinancialOperation(api, args));
+    return answer(async () => result(await requestFinancialOperation(api, args)));
   });
   const scope = (name: string) => options.oauth ? requireScopes(name) : undefined;
   for (const [suffix, permission] of [["read", "tally:read"], ["write", "tally:write"], ["manage", "tally:manage"]] as const) {
@@ -32,18 +38,18 @@ export function registerWorkspaceFeatures(server: McpServer, api: Api, options: 
       title: `Request workspace ${suffix} operation`, description: `Call capabilities.operations (${permission}); params fills paths. Preview before approved mutations.`,
       inputSchema: operationInputSchema, outputSchema: z.object({ data: z.unknown() }), ...toolAuthPolicy(options, permission),
       annotations: { readOnlyHint: suffix === "read", destructiveHint: suffix === "manage", idempotentHint: suffix === "read", openWorldHint: suffix !== "read" },
-    }, async (args, ctx) => { const denied = toolAuthError(options, permission, ctx); if (denied) return denied; return result(await requestOperation(api, args, permission)); });
+    }, async (args, ctx) => { const denied = toolAuthError(options, permission, ctx); if (denied) return denied; return answer(async () => result(await requestOperation(api, args, permission))); });
   }
   server.registerTool("get_onboarding", {
     title: "Workspace setup readiness", description: "Read setup readiness, missing settings and next steps.",
     inputSchema: z.object({ intent: setupIntentSchema.default("time_tracking") }).strict(), outputSchema: z.object({ data: z.unknown() }),
     ...toolAuthPolicy(options, "tally:read"), annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  }, async (args, ctx) => { const denied = toolAuthError(options, "tally:read", ctx); if (denied) return denied; return result(await getOnboarding(api, args.intent)); });
+  }, async (args, ctx) => { const denied = toolAuthError(options, "tally:read", ctx); if (denied) return denied; return answer(async () => result(await getOnboarding(api, args.intent))); });
   server.registerTool("setup_workspace", {
     title: "Configure workspace setup", description: "Preview settings (dryRun defaults true); apply after user approval. Inspect get_onboarding first. Grants no permissions and executes no payments.",
     inputSchema: workspaceSetupSchema, outputSchema: z.object({ data: z.unknown() }),
     ...toolAuthPolicy(options, "tally:write"), annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  }, async (args, ctx) => { const denied = toolAuthError(options, "tally:write", ctx); if (denied) return denied; return result(await setupWorkspace(api, args)); });
+  }, async (args, ctx) => { const denied = toolAuthError(options, "tally:write", ctx); if (denied) return denied; return answer(async () => result(await setupWorkspace(api, args))); });
   const entities = ["clients", "projects", "tasks", "expenses", "invoices", "all"] as const;
   const chooseExport = z.object({ entity: z.enum(entities) });
   server.registerTool("export_data", {
@@ -62,15 +68,17 @@ export function registerWorkspaceFeatures(server: McpServer, api: Api, options: 
       if (!entity) return inputRequired({ inputRequests: { exportSelection: inputRequired.elicit({ message: "Which Tallyhand data would you like to export?", requestedSchema: chooseExport }) } });
     }
     ctx.mcpReq.signal.throwIfAborted();
-    const text = await buildExport(api, { entity, format: args.format });
-    ctx.mcpReq.signal.throwIfAborted();
-    return result({ entity, format: args.format, mimeType: args.format === "csv" ? "text/csv" : "application/json", text });
+    return answer(async () => {
+      const text = await buildExport(api, { entity, format: args.format });
+      ctx.mcpReq.signal.throwIfAborted();
+      return result({ entity, format: args.format, mimeType: args.format === "csv" ? "text/csv" : "application/json", text });
+    });
   });
   server.registerTool("export_workspace_backup", {
     description: "Export an atomic tallyhand.v1 cloud backup and its revision. Save the bundle before import or reset. Includes business data and settings, excludes API keys and login credentials.",
     inputSchema: toolInput({}), outputSchema: z.object({ data: z.unknown() }), ...toolAuthPolicy(options, "tally:read"),
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  }, async (_args, ctx) => { const denied = toolAuthError(options, "tally:read", ctx); if (denied) return denied; if (!api.backup) throw new Error("Cloud backups unavailable on this backend"); return result(await api.backup()); });
+  }, async (_args, ctx) => { const denied = toolAuthError(options, "tally:read", ctx); if (denied) return denied; return answer(async () => { if (!api.backup) throw new Error("Cloud backups unavailable on this backend"); return result(await api.backup()); }); });
   for (const action of ["import", "reset"] as const) {
     const phrase = action === "import" ? "REPLACE CLOUD DATA" : "RESET CLOUD DATA AND API KEYS";
     server.registerTool(`${action}_workspace`, {
@@ -80,8 +88,10 @@ export function registerWorkspaceFeatures(server: McpServer, api: Api, options: 
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     }, async (args, ctx) => {
       const denied = toolAuthError(options, "tally:manage", ctx); if (denied) return denied;
-      if (!api.replaceData) throw new Error("Cloud import/reset unavailable on this backend");
-      return result(await api.replaceData({ action, expectedRevision: args.expectedRevision, confirmation: args.confirmation, ...(action === "import" ? { bundle: args.bundle } : {}) }));
+      return answer(async () => {
+        if (!api.replaceData) throw new Error("Cloud import/reset unavailable on this backend");
+        return result(await api.replaceData({ action, expectedRevision: args.expectedRevision, confirmation: args.confirmation, ...(action === "import" ? { bundle: args.bundle } : {}) }));
+      });
     });
   }
 

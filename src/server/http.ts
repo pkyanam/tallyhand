@@ -35,7 +35,25 @@ export function notFound(resource: string): Response {
   );
 }
 
-/** 400 `{ error: { code: "bad_request", message, details? } }`. */
+type FieldProblem = { field?: unknown; reason?: unknown; message?: unknown; path?: unknown; index?: unknown; issues?: unknown };
+
+/** "issueDate: a date is required; items[1].startAt: Invalid date", from zod issues, field reasons or per-item lists. */
+function describeProblems(details: unknown[], prefix = ""): string[] {
+  return details.flatMap((detail) => {
+    if (!detail || typeof detail !== "object") return [];
+    const { field, reason, message, path, index, issues } = detail as FieldProblem;
+    if (Array.isArray(issues)) return describeProblems(issues, typeof index === "number" ? `items[${index}]` : prefix);
+    const text = reason ?? message;
+    if (typeof text !== "string") return [];
+    const where = [prefix, field ?? (Array.isArray(path) ? path.map(String).join(".") : "")].filter(Boolean).join(".");
+    return [`${where}${where ? ": " : ""}${text.replace(/^Invalid input: expected .*, received undefined$/, "is required")}`];
+  });
+}
+
+/**
+ * 400 `{ error: { code: "bad_request", message, details? } }`. The message names
+ * each field and its problem, because many clients show only the message.
+ */
 export function badRequest(message: string, details?: unknown): Response {
   const error: { code: string; message: string; details?: unknown } = {
     code: "bad_request",
@@ -50,6 +68,12 @@ export function badRequest(message: string, details?: unknown): Response {
     return keys.map((key: unknown) => ({ code: issue.code ?? "invalid_value", field: [...path, ...(typeof key === "string" ? [key] : [])].join("."), reason: typeof key === "string" ? "Unsupported field" : issue.message, ...(issue.expected ? { expected: issue.expected } : {}) }));
   });
   else if (details !== undefined) error.details = details;
+  // Messages that end a sentence already say what is wrong.
+  if (Array.isArray(error.details) && !/[.!?]$/.test(message)) {
+    const problems = describeProblems(error.details);
+    const shown = problems.slice(0, 5).join("; ");
+    if (shown) error.message = `${message}: ${shown}${problems.length > 5 ? `; and ${problems.length - 5} more` : ""}`;
+  }
   return json({ error }, 400);
 }
 

@@ -11,7 +11,7 @@
 import { McpServer, ResourceTemplate, completable, type CallToolResult, type ServerContext } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod";
-import { ApiError } from "./client.js";
+import { toolError } from "./tool-errors.js";
 import {
   parseDate,
   round2,
@@ -38,23 +38,13 @@ const ok = (data: unknown): CallToolResult => ({
   content: [{ type: "text" as const, text: JSON.stringify(data) }],
 });
 
-const err = (e: unknown) => {
-  const code = e instanceof ApiError ? e.code : "error";
-  const message = e instanceof Error ? e.message : String(e);
-  return {
-    structuredContent: { data: { error: { code, message, ...(e instanceof ApiError && e.details !== undefined ? { details: e.details } : {}) } } },
-    content: [{ type: "text" as const, text: JSON.stringify({ error: { code, message, ...(e instanceof ApiError && e.details !== undefined ? { details: e.details } : {}) } }) }],
-    isError: true as const,
-  };
-};
-
 const safe =
   (fn: (args: any) => Promise<unknown>) =>
-  async (args: any): Promise<ReturnType<typeof ok> | ReturnType<typeof err>> => {
+  async (args: any): Promise<ReturnType<typeof ok> | ReturnType<typeof toolError>> => {
     try {
       return ok(await fn(args));
     } catch (e) {
-      return err(e);
+      return toolError(e);
     }
   };
 
