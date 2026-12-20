@@ -251,6 +251,22 @@ describe.each(["convex", "sqlite"] as const)("overdue runs on %s", (kind) => {
     });
   });
 
+  describe("an invoice that names no currency", () => {
+    it("gets no amount of money when its client would see another currency, and still gets a percentage", async () => {
+      // The share page and online payment show such an invoice in USD.
+      await w.settings({ invoice: { defaultCurrency: "EUR" } });
+      await w.fees();
+      const id = await w.sent(100);
+      w.at(feeDue(5));
+      const skip = (await w.run()).invoices[0].skipped.at(-1);
+      expect(skip).toMatchObject({ reason: "other_currency", message: expect.stringContaining("names no currency") });
+      expect(await total(id)).toBe(100);
+      w.at(START); await w.settings({ dunning: { lateFee: { type: "percent", amount: 3 } } });
+      w.at(feeDue(5)); await w.run();
+      expect(await total(id)).toBe(103);
+    });
+  });
+
   describe("an invoice on which nothing is owed", () => {
     const line = (amount: number) => ({ id: "li", description: "Free work", quantity: 1, rate: amount, amount, sourceType: "manual" as const });
     /** Stored directly: the API refuses negative lines, but an imported or older record can have one. */

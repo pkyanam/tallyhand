@@ -205,7 +205,8 @@ show `lateFee.appliesFrom`.
 - Flat amounts and the limit are in the currency that was your default when you
   turned late fees on (`lateFee.currency`). Invoices in another currency get no
   fee under those terms. Changing your default currency does not change this; to
-  move, turn late fees off, check the amounts and turn them on again.
+  move, turn late fees off, check the amounts and turn them on again. An invoice
+  that names no currency gets no such fee unless your default currency is USD.
 - Invoices with a recorded payment or an open online checkout are left alone.
 - An invoice with nothing owed gets no reminder and no fee. If only earlier late
   fees are left on it, it gets no new fee.

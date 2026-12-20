@@ -232,6 +232,10 @@ function planLateFee(invoice: Invoice, policy: LateFeePolicy, now: number, works
   }
 
   const currency = (invoice.currency ?? workspaceCurrency).toUpperCase();
+  // The app shows such an invoice in the workspace currency, but its client sees and pays USD.
+  if (namesMoney(policy) && invoice.currency === undefined && currency !== "USD") {
+    return skip("other_currency", `No late fee: this invoice names no currency, and your client sees it in USD. Set its currency to have your ${termsCurrency} late fee charged.`, {});
+  }
   if (namesMoney(policy) && currency !== termsCurrency) {
     return skip("other_currency", `No late fee: your late-fee amounts are in ${termsCurrency} and this invoice is in ${currency}.`, {});
   }
