@@ -17,7 +17,7 @@ const SAVED: Settings = {
   reckoning: { enabled: false, dayOfWeek: 1, hourOfDay: 9, lastCompletedAtMs: 5 },
   expenseCategories: ["Alpha", "Beta"],
   appearance: { theme: "dark" },
-  dunning: { enabled: true, reminderDays: [3, 9], escalatingTone: false, lateFee: { enabled: true, type: "percent", amount: 5, graceDays: 4, recurring: "monthly", maxTotal: 50, appliesFrom: NOW } },
+  dunning: { enabled: true, reminderDays: [3, 9], escalatingTone: false, lateFee: { enabled: true, type: "percent", amount: 5, graceDays: 4, recurring: "monthly", maxTotal: 50, appliesFrom: NOW, currency: "EUR" } },
   tax: { setAsidePercent: 0.4 },
   analytics: { weeklyBillableTargetHours: 25, monthlyRevenueTarget: 9000 },
   pluginSettings: { "stripe-payments": { enabled: false, statementDescriptor: "SYN" }, other: { key: "value" } },
@@ -38,7 +38,7 @@ const withField = (tree: Tree, [key, ...rest]: string[], value: unknown): Tree =
 
 const without = <T extends object, K extends keyof T>(from: T, key: K) =>
   Object.fromEntries(Object.entries(from).filter(([k]) => k !== key)) as Omit<T, K>;
-const terms = without(SAVED.dunning.lateFee, "appliesFrom");
+const terms = without(without(SAVED.dunning.lateFee, "appliesFrom"), "currency");
 const patch: SettingsPatch = { ...without(SAVED, "id"), dunning: { ...SAVED.dunning, lateFee: terms } };
 const all = SAVED as unknown as Tree;
 
@@ -92,6 +92,22 @@ describe.each(BACKENDS)("settings on %s", (_name, open) => {
     expect(await save(NOW + 31, { enabled: true })).toBe(NOW + 31);
     expect(await save(NOW + 40, { lateFee: { enabled: false } })).toBeUndefined();
     expect(await save(NOW + 41, { lateFee: { enabled: true } })).toBe(NOW + 41);
+  });
+
+  it("fixes the currency of late-fee amounts when fees are turned on", async () => {
+    const provider = await open();
+    const save = async (change: SettingsPatch) => (await provider.updateSettings(change)).dunning.lateFee.currency;
+    const currency = (defaultCurrency: string) => ({ invoice: { defaultCurrency } });
+    expect(await save({ ...currency("INR"), dunning: { lateFee: { type: "flat", amount: 2000 } } })).toBeUndefined();
+    expect(await save({ dunning: { lateFee: { enabled: true, currency: "JPY" } as never } })).toBe("INR");
+    expect(await save(currency("USD"))).toBe("INR");
+    expect(await save({ ...currency("EUR"), dunning: { lateFee: { enabled: true, amount: 25 } } })).toBe("INR");
+    expect(await save({ dunning: { lateFee: { enabled: false } } })).toBeUndefined();
+    expect(await save({ dunning: { lateFee: { enabled: true } } })).toBe("EUR");
+    // Only a percentage names no money, so the first amount added to it is in today's currency.
+    await save({ dunning: { lateFee: { type: "percent" } } });
+    expect(await save({ ...currency("GBP"), dunning: { lateFee: { maxTotal: 40 } } })).toBe("GBP");
+    expect(await save(currency("USD"))).toBe("GBP");
   });
 
   it("removes the late-fee cap", async () => {

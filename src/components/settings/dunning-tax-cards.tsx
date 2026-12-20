@@ -21,7 +21,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { invoiceRepo, settingsRepo } from "@/lib/db/repos";
-import { firstOverdueRun, isOverdue, planOverdue } from "@/core/dunning";
+import { firstOverdueRun, isOverdue, lateFeesOn, namesMoney, otherCurrencyNotice, planOverdue } from "@/core/dunning";
+import { workspaceCurrency } from "@/core/settings";
 import type { SettingsPatch } from "@/core/storage";
 import type { Settings } from "@/lib/db/types";
 import { formatCurrency } from "@/lib/utils";
@@ -40,9 +41,12 @@ export function DunningCard({ settings }: { settings: Settings }) {
   const updateLateFee = (patch: NonNullable<NonNullable<SettingsPatch["dunning"]>["lateFee"]>) =>
     settingsRepo.update({ dunning: { lateFee: patch } });
   // On only once the terms were saved since fees began to work; see mergeSettings.
-  const feesOn = lateFee.enabled && lateFee.appliesFrom !== undefined;
+  const feesOn = lateFeesOn(lateFee);
   const feesPaused = lateFee.enabled && !feesOn;
-  const currency = settings.invoice.defaultCurrency || "USD";
+  const currency = workspaceCurrency(settings);
+  // Once on, amounts stay in the currency they were turned on in.
+  const feeCurrency = feesOn && namesMoney(lateFee) ? lateFee.currency! : currency;
+  const currencyNotice = otherCurrencyNotice(lateFee, currency);
 
   const preview = React.useMemo(() => {
     if (!invoices || !dunning.enabled) return [];
@@ -141,6 +145,7 @@ export function DunningCard({ settings }: { settings: Settings }) {
                 ? "Late fees are paused. Your terms were saved before fees worked here, so none has been or will be charged. Check the terms below, then tick this box to start. Only fees that fall due after that are charged."
                 : "Off. Check the terms below, then tick this box to start. Only fees that fall due after that are charged."}
           </p>
+          {currencyNotice && <p role="status" className="text-sm">{currencyNotice}</p>}
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <div className="grid gap-1.5">
               <Label>Type</Label>
@@ -162,7 +167,7 @@ export function DunningCard({ settings }: { settings: Settings }) {
             </div>
             <div className="grid gap-1.5">
               <Label>
-                {dunning.lateFee.type === "flat" ? `Amount (${currency})` : "Rate (%)"}
+                {dunning.lateFee.type === "flat" ? `Amount (${feeCurrency})` : "Rate (%)"}
               </Label>
               <Input
                 type="number"
@@ -214,7 +219,7 @@ export function DunningCard({ settings }: { settings: Settings }) {
             </div>
           </div>
           <div className="grid gap-1.5 max-w-xs">
-            <Label htmlFor="latefee-cap">Maximum total fees per invoice ({currency}), blank for none</Label>
+            <Label htmlFor="latefee-cap">Maximum total fees per invoice ({feeCurrency}), blank for none</Label>
             <Input
               id="latefee-cap"
               type="number"

@@ -123,7 +123,7 @@ describe("renderReminder", () => {
 
 describe("late fees", () => {
   const fees = (overrides: Partial<LateFeePolicy> = {}) => config({ lateFee:
-    { enabled: true, type: "percent", amount: 1.5, graceDays: 30, recurring: "once", appliesFrom: 0, ...overrides } });
+    { enabled: true, type: "percent", amount: 1.5, graceDays: 30, recurring: "once", appliesFrom: 0, currency: "USD", ...overrides } });
   const overdue = (days: number, extra: Partial<Invoice> = {}) => invoice({ dueDate: NOW - days * DAY, updatedAt: NOW - 400 * DAY, createdAt: NOW - 400 * DAY, ...extra });
   const fee = (inv: Invoice, c: DunningConfig) => plan(inv, c).lateFee?.amount ?? 0;
 

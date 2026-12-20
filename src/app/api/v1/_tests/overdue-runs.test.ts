@@ -236,6 +236,56 @@ describe.each(["convex", "sqlite"] as const)("overdue runs on %s", (kind) => {
     });
   });
 
+  describe("a default currency changed after late fees were turned on", () => {
+    it("never charges the same number in the new currency", async () => {
+      await w.settings({ invoice: { defaultCurrency: "INR" } });
+      await w.fees({ amount: 2000 });
+      w.at(START + DAY);
+      await w.settings({ invoice: { defaultCurrency: "USD" } }); // what the settings page sends
+      const usd = await w.sent(150, { currency: "USD" }), inr = await w.sent(90_000, { currency: "INR" });
+      w.at(feeDue(5) + DAY);
+      const report = await w.run();
+      expect(await total(usd)).toBe(150);
+      expect(report.invoices.find((i) => i.invoiceId === usd)?.skipped.at(-1)).toMatchObject({ reason: "other_currency",
+        message: "No late fee: your late-fee amounts are in INR and this invoice is in USD." });
+      expect(report.notice).toMatch(/amounts are in INR, and your default currency is now USD/);
+      // What the customer did ask for still happens.
+      expect(await total(inr)).toBe(92_000);
+      // Turning fees off and on again, with the amount for the new currency, is how to move.
+      await w.settings({ dunning: { lateFee: { enabled: false } } });
+      await w.settings({ dunning: { lateFee: { enabled: true, amount: 25 } } });
+      const next = await w.sent(150, { currency: "USD", dueDate: DUE + 30 * DAY });
+      w.at(DUE + 40 * DAY); const later = await w.run();
+      expect([await total(next), await total(usd), later.notice]).toEqual([175, 150, undefined]);
+    });
+
+    it("keeps monthly fees and their cap in the currency they were set in", async () => {
+      await w.settings({ invoice: { defaultCurrency: "JPY" } });
+      await w.fees({ amount: 2500, recurring: "monthly", maxTotal: 10_000 });
+      const id = await w.sent(100, { currency: "USD" });
+      w.at(feeDue(5)); await w.run();
+      await w.settings({ invoice: { defaultCurrency: "USD" } });
+      for (const month of [1, 2, 3]) { w.at(feeDue(5) + month * 30 * DAY); await w.run(); }
+      expect(await total(id)).toBe(100);
+      // Editing the amount says nothing about the currency, so it does not move it either.
+      await w.settings({ dunning: { lateFee: { amount: 2600, enabled: true } } });
+      w.at(feeDue(5) + 120 * DAY); await w.run();
+      expect(await total(id)).toBe(100);
+    });
+
+    it("still charges a plain percentage, and a cap added later is in the currency shown then", async () => {
+      await w.settings({ invoice: { defaultCurrency: "INR" } });
+      await w.fees({ type: "percent", amount: 10, recurring: "monthly" });
+      await w.settings({ invoice: { defaultCurrency: "USD" } });
+      const id = await w.sent(100, { currency: "USD" });
+      w.at(feeDue(5)); await w.run();
+      expect(await total(id)).toBe(110);
+      await w.settings({ dunning: { lateFee: { maxTotal: 15 } } });
+      w.at(feeDue(5) + 30 * DAY); await w.run();
+      expect(await total(id)).toBe(115);
+    });
+  });
+
   describe("the first runs after this ships", () => {
     it("charges nothing under terms saved before fees worked, until the customer turns them on again", async () => {
       // As stored by earlier versions: fees on, and nothing saying since when.

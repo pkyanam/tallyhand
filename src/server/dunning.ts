@@ -11,6 +11,8 @@
 import {
   firstOverdueRun,
   isOverdue,
+  lateFeesOn,
+  otherCurrencyNotice,
   planOverdue,
   planReminders,
   type DunningReminder,
@@ -18,6 +20,7 @@ import {
   type OverdueSkipReason,
 } from "@/core/dunning";
 import type { ID, Invoice, Settings } from "@/core/entities";
+import { workspaceCurrency } from "@/core/settings";
 import type { OverdueSettlement, StorageProvider } from "@/core/storage";
 import { pluginRegistry } from "@/plugins";
 
@@ -84,12 +87,13 @@ export async function runDunning(
   const now = opts.now ?? Date.now();
   const dryRun = opts.dryRun ?? false;
   const { enabled, lateFee } = settings.dunning;
-  const lateFeeStatus = !lateFee.enabled ? "off" : lateFee.appliesFrom === undefined ? "paused" : "on";
+  const lateFeeStatus = !lateFee.enabled ? "off" : lateFeesOn(lateFee) ? "on" : "paused";
+  const currencyNotice = otherCurrencyNotice(lateFee, workspaceCurrency(settings));
   const report: DunningRunReport = {
     dryRun, now, enabled, lateFeeStatus,
     ...(!enabled ? { notice: "Reminders are turned off in Settings, so nothing was done." }
       : lateFeeStatus === "paused" ? { notice: "Late fees are paused and none will be charged: your terms were saved before fees worked here. Check them and turn late fees on again in Settings." }
-      : {}),
+      : currencyNotice ? { notice: currencyNotice } : {}),
     invoicesChecked: 0, overdueCount: 0, invoices: [], reminders: [], lateFees: [], newlyOverdue: [],
   };
   if (!enabled) return report;

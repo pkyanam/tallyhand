@@ -202,8 +202,10 @@ show `lateFee.appliesFrom`.
   not charged later, so schedule a run at least monthly, better daily.
 - A percentage is taken of the invoice without earlier late fees.
 - `maxTotal` limits the fees on one invoice; `null` removes the limit.
-- Flat amounts and the limit are in your default currency. Invoices in another
-  currency get no fee under those terms.
+- Flat amounts and the limit are in the currency that was your default when you
+  turned late fees on (`lateFee.currency`). Invoices in another currency get no
+  fee under those terms. Changing your default currency does not change this; to
+  move, turn late fees off, check the amounts and turn them on again.
 - Invoices with a recorded payment or an open online checkout are left alone.
 - No fee is charged for a date before the invoice was last sent or changed.
 - Reminders that fell due before your first run are skipped, not recorded.

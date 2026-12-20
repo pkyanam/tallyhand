@@ -59,8 +59,8 @@ export type SettingsPatch = {
   appearance?: Partial<Settings["appearance"]>;
   expenseCategories?: string[];
   dunning?: Partial<Omit<Settings["dunning"], "lateFee">> & {
-    /** `maxTotal: null` removes the cap. `appliesFrom` is set by `mergeSettings` only. */
-    lateFee?: Partial<Omit<Settings["dunning"]["lateFee"], "maxTotal" | "appliesFrom">> & { maxTotal?: number | null };
+    /** `maxTotal: null` removes the cap. `appliesFrom` and `currency` are set by `mergeSettings` only. */
+    lateFee?: Partial<Omit<Settings["dunning"]["lateFee"], "maxTotal" | "appliesFrom" | "currency">> & { maxTotal?: number | null };
   };
   tax?: Partial<Settings["tax"]>;
   analytics?: Partial<Settings["analytics"]>;

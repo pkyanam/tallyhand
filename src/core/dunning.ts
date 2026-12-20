@@ -16,7 +16,7 @@ export const MS_PER_DAY = 86_400_000;
 export interface LateFeePolicy {
   enabled: boolean;
   /**
-   * "flat" = fixed amount per application, in the workspace currency;
+   * "flat" = fixed amount per application, in `currency`;
    * "percent" = percent of the invoice total, not counting earlier late fees.
    */
   type: "flat" | "percent";
@@ -37,7 +37,26 @@ export interface LateFeePolicy {
    * Absent = saved before fees worked and never confirmed, so none are charged.
    */
   appliesFrom?: number;
+  /**
+   * What currency a flat `amount` and `maxTotal` are in: the workspace currency
+   * when fees were turned on, set by the server. Changing the workspace currency
+   * later does not change it, so a number never turns into other money.
+   */
+  currency?: string;
 }
+
+/** Do these terms name an amount of money, rather than only a percentage? */
+export const namesMoney = (policy: LateFeePolicy) => policy.type === "flat" || policy.maxTotal !== undefined;
+
+/** Turned on since fees began to work, so that a run may charge them. */
+export const lateFeesOn = (policy: LateFeePolicy) =>
+  policy.enabled && policy.appliesFrom !== undefined && policy.currency !== undefined;
+
+/** Why some invoices get no fee after the workspace currency changed, or undefined. */
+export const otherCurrencyNotice = (policy: LateFeePolicy, workspaceCurrency: string): string | undefined =>
+  lateFeesOn(policy) && namesMoney(policy) && policy.currency !== workspaceCurrency
+    ? `Your late-fee amounts are in ${policy.currency}, and your default currency is now ${workspaceCurrency}. Only invoices in ${policy.currency} are charged. To charge in ${workspaceCurrency}, turn late fees off, check the amounts and turn them on again.`
+    : undefined;
 
 export interface DunningConfig {
   enabled: boolean;
@@ -169,8 +188,8 @@ function planLateFee(invoice: Invoice, policy: LateFeePolicy, now: number, works
   if (now < firstAt) {
     return skip("grace_period", `No late fee yet: the grace period ends on ${day(firstAt)}.`, { nextAt: firstAt });
   }
-  const { appliesFrom } = policy;
-  if (appliesFrom === undefined) {
+  const { appliesFrom, currency: termsCurrency } = policy;
+  if (appliesFrom === undefined || termsCurrency === undefined) {
     return skip("terms_not_confirmed", "No late fee: your late-fee terms were saved before fees worked here. Check them and turn late fees on again in Settings to start.", {});
   }
 
@@ -201,10 +220,9 @@ function planLateFee(invoice: Invoice, policy: LateFeePolicy, now: number, works
     return skip("before_last_change", `No late fee: it fell due on ${day(dueAt)}, before this invoice was last sent or changed on ${day(invoice.updatedAt)}.${later}`);
   }
 
-  const home = workspaceCurrency.toUpperCase();
-  const currency = (invoice.currency ?? home).toUpperCase();
-  if (currency !== home && (policy.type === "flat" || policy.maxTotal !== undefined)) {
-    return skip("other_currency", `No late fee: your late-fee amounts are in ${home} and this invoice is in ${currency}.`, {});
+  const currency = (invoice.currency ?? workspaceCurrency).toUpperCase();
+  if (namesMoney(policy) && currency !== termsCurrency) {
+    return skip("other_currency", `No late fee: your late-fee amounts are in ${termsCurrency} and this invoice is in ${currency}.`, {});
   }
 
   let amount = roundFor(currency, policy.type === "flat" ? policy.amount : (totalBeforeLateFees(invoice) * policy.amount) / 100);
@@ -223,7 +241,7 @@ export interface OverdueContext {
   /** When a run first worked in this workspace (`firstOverdueRun`); `now` if none has. */
   firstRunAt: number;
   payment: OnlinePayment;
-  /** The workspace currency, which late-fee amounts are in. */
+  /** The workspace currency, for invoices that name none. */
   currency: string;
 }
 

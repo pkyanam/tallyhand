@@ -28,7 +28,7 @@ describe("late fees in settings", () => {
   });
 
   it("shows since when fees apply, and turns them off", () => {
-    page({ enabled: true, appliesFrom: Date.UTC(2027, 0, 1) });
+    page({ enabled: true, appliesFrom: Date.UTC(2027, 0, 1), currency: "USD" });
     expect(box().getAttribute("aria-checked")).toBe("true");
     expect(screen.getByText(/^On\. Only fees that fall due after/)).toBeTruthy();
     fireEvent.click(box());
@@ -36,15 +36,25 @@ describe("late fees in settings", () => {
   });
 
   it("clears the cap when the field is emptied, and saves nothing when it already was", () => {
-    page({ enabled: true, appliesFrom: 1, maxTotal: 50 });
+    page({ enabled: true, appliesFrom: 1, currency: "USD", maxTotal: 50 });
     const cap = screen.getByLabelText(/Maximum total fees/);
     fireEvent.change(cap, { target: { value: "" } });
     fireEvent.blur(cap);
     expect(update).toHaveBeenCalledWith({ dunning: { lateFee: { maxTotal: null } } });
     cleanup(); update.mockReset();
-    page({ enabled: true, appliesFrom: 1 });
+    page({ enabled: true, appliesFrom: 1, currency: "USD" });
     fireEvent.blur(screen.getByLabelText(/Maximum total fees/));
     expect(update).not.toHaveBeenCalled();
+  });
+
+  it("shows amounts in the currency they were turned on in, and says so when the default has changed", () => {
+    page({ enabled: true, appliesFrom: 1, type: "flat", amount: 2000, currency: "INR" });
+    expect(screen.getByText("Amount (INR)")).toBeTruthy();
+    expect(screen.getByText(/amounts are in INR, and your default currency is now USD\. Only invoices in INR are charged\./)).toBeTruthy();
+    cleanup();
+    page({ enabled: false, type: "flat", amount: 2000 });
+    expect(screen.getByText("Amount (USD)")).toBeTruthy();
+    expect(screen.queryByText(/default currency is now/)).toBeNull();
   });
 
   it("lets the terms be checked before fees are turned on", () => {

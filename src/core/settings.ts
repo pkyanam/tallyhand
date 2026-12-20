@@ -1,4 +1,5 @@
 import { DEFAULT_SETTINGS, type Settings } from "@/core/entities";
+import { lateFeesOn, namesMoney } from "@/core/dunning";
 import type { SettingsPatch } from "@/core/storage";
 
 /** Deep-merge persisted settings with defaults so new fields survive migrations. */
@@ -56,28 +57,37 @@ function mergeGroup(current: Group, patch: Group): Group {
 const LATE_FEE_TERMS = ["type", "amount", "graceDays", "recurring", "maxTotal"] as const;
 
 /**
- * Keep `lateFee.appliesFrom`: no fee is charged without it, and none that fell
- * due before it. It starts when a save says `enabled: true`, so terms saved
+ * Keep `lateFee.appliesFrom` and `lateFee.currency`. No fee is charged without
+ * them, and none that fell due before `appliesFrom`. It starts when a save says `enabled: true`, so terms saved
  * before fees worked stay paused until the customer turns fees on again. It
  * moves forward when the terms change or reminders are turned back on, and goes
- * when fees are turned off. Callers cannot set it.
+ * when fees are turned off. The currency is fixed while the terms name an amount
+ * of money: a new workspace currency must not turn 2,000 rupees into 2,000
+ * dollars. Callers can set neither.
  */
 function trackLateFeeTerms(before: Settings, after: Settings, patch: SettingsPatch, now: number): Settings {
   const was = before.dunning.lateFee;
   const lateFee = { ...after.dunning.lateFee };
   delete lateFee.appliesFrom;
+  delete lateFee.currency;
   if (lateFee.maxTotal == null) delete lateFee.maxTotal;
-  const confirmed = lateFee.enabled && (patch.dunning?.lateFee?.enabled === true || was.appliesFrom !== undefined);
-  const changed = was.appliesFrom === undefined || (after.dunning.enabled && !before.dunning.enabled)
+  const wasOn = lateFeesOn(was);
+  const confirmed = lateFee.enabled && (patch.dunning?.lateFee?.enabled === true || wasOn);
+  const changed = !wasOn || (after.dunning.enabled && !before.dunning.enabled)
     || LATE_FEE_TERMS.some((term) => (was[term] ?? undefined) !== lateFee[term]);
   return { ...after, dunning: { ...after.dunning,
-    lateFee: { ...lateFee, ...(confirmed ? { appliesFrom: changed ? now : was.appliesFrom } : {}) } } };
+    lateFee: { ...lateFee, ...(confirmed
+      ? { appliesFrom: changed ? now : was.appliesFrom, currency: wasOn && namesMoney(was) ? was.currency : workspaceCurrency(after) }
+      : {}) } } };
 }
+
+export const workspaceCurrency = (settings: Settings) => (settings.invoice.defaultCurrency || "USD").toUpperCase();
 
 /** For imported settings: whoever restores them turns late fees on again, seeing the terms. */
 export function pauseLateFees(settings: Settings): Settings {
   const lateFee = { ...settings.dunning.lateFee };
   delete lateFee.appliesFrom;
+  delete lateFee.currency;
   return { ...settings, dunning: { ...settings.dunning, lateFee } };
 }
 
