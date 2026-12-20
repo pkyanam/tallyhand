@@ -97,7 +97,7 @@ export interface DunningReminder {
 export type OnlinePayment = "none" | "in_progress" | "recorded";
 
 export type OverdueSkipReason =
-  | "not_found" | "not_sent" | "not_overdue" | "reminders_off" | "nothing_owed"
+  | "not_found" | "not_sent" | "not_overdue" | "reminders_off" | "nothing_owed" | "not_an_invoice"
   | "payment_recorded" | "payment_in_progress"
   | "before_first_run" | "grace_period" | "terms_not_confirmed" | "before_terms" | "before_last_change"
   | "already_charged" | "cap_reached" | "other_currency" | "month_missed"
@@ -274,12 +274,18 @@ export function firstOverdueRun(invoices: Invoice[]): number | undefined {
   return times.length > 0 ? times.reduce((a, b) => Math.min(a, b)) : undefined;
 }
 
+/** Document types, typed freely by customers, that do not ask for money. */
+const NOT_AN_INVOICE = /\b(credit (note|memo)|pro[ -]?forma|estimate|quote|quotation)\b/i;
+
 /** Everything a run should do to one invoice right now, and what it must not. */
 export function planOverdue(invoice: Invoice, config: DunningConfig, ctx: OverdueContext): OverduePlan {
   const { now } = ctx;
   if (!config.enabled) return skipInvoice("reminders_off", "Reminders are turned off in Settings.");
   if (invoice.status !== "sent") return skipInvoice("not_sent", `This invoice is ${invoice.status}. Only sent invoices get reminders or late fees.`);
   if (!isOverdue(invoice, now)) return skipInvoice("not_overdue", "This invoice is not overdue.");
+  if (NOT_AN_INVOICE.test(invoice.invoiceType ?? "")) {
+    return skipInvoice("not_an_invoice", `This document is a "${invoice.invoiceType}", which does not ask for payment, so it gets no reminder and no late fee.`);
+  }
   if (roundFor((invoice.currency ?? ctx.currency).toUpperCase(), invoice.total) <= 0) {
     return skipInvoice("nothing_owed", "Nothing is owed on this invoice, so it gets no reminder and no late fee.");
   }

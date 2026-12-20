@@ -208,6 +208,8 @@ show `lateFee.appliesFrom`.
   move, turn late fees off, check the amounts and turn them on again. An invoice
   that names no currency gets no such fee unless your default currency is USD.
 - Invoices with a recorded payment or an open online checkout are left alone.
+- A document whose type says credit note, credit memo, pro forma, estimate or
+  quote gets no reminder and no fee. Types in other languages are not recognized.
 - An invoice with nothing owed gets no reminder and no fee. If only earlier late
   fees are left on it, it gets no new fee.
 - No fee is charged for a date before the invoice was last sent or changed.
