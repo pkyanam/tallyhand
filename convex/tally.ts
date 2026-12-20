@@ -19,7 +19,7 @@ import { v, ConvexError } from "convex/values";
 import { ownerQuery as queryGeneric, ownerMutation as mutationGeneric, serverQuery, serverMutation } from "./access";
 import { DEFAULT_SETTINGS } from "../src/core/entities";
 import { taskPatchSchema } from "../src/server/validation";
-import { mergeSettings, normalizeSettings, SettingsRuleError } from "../src/core/settings";
+import { normalizeSettings, saveSettings, SettingsRuleError } from "../src/core/settings";
 import type { Invoice } from "../src/core/entities";
 import { settlePlan, type OnlinePayment } from "../src/core/dunning";
 import type schema from "./schema";
@@ -765,7 +765,7 @@ export const settingsUpdate = mutationGeneric({
       .unique();
     const current = existing ? normalize(existing.data) : { ...DEFAULT_SETTINGS };
     let next;
-    try { next = mergeSettings(current, args.patch ?? {}); }
+    try { next = await saveSettings(current, args.patch ?? {}); }
     catch (error) {
       if (!(error instanceof SettingsRuleError)) throw error;
       throw new ConvexError({ code: error.status === 409 ? "CONFLICT" : "BAD_REQUEST", message: error.message });

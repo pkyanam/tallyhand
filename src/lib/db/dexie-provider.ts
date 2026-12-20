@@ -1,6 +1,6 @@
 import { getDB } from "./schema";
 import { newId, now } from "@/core/id";
-import { mergeSettings, normalizeSettings } from "@/core/settings";
+import { normalizeSettings, saveSettings } from "@/core/settings";
 import { DEFAULT_SETTINGS } from "@/core/entities";
 import { nextInvoiceNumber } from "@/core/billing-rules";
 import type {
@@ -258,7 +258,7 @@ export class DexieStorageProvider implements StorageProvider {
 
   async updateSettings(patch: SettingsPatch): Promise<Settings> {
     const current = await this.getSettings();
-    const next = mergeSettings(current, patch);
+    const next = await saveSettings(current, patch);
     await getDB().settings.put(next);
     return next;
   }

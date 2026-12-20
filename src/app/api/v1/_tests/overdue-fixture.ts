@@ -77,7 +77,7 @@ export async function openWorkspace(kind: "convex" | "sqlite") {
     provider, store, convex,
     at: (ms: number) => { vi.setSystemTime(ms); },
     /** A save based on a fresh read, as a careful client makes it. */
-    settings: async (patch: SettingsPatch) => provider.updateSettings({ ...patch, revision: settingsRevision(await provider.getSettings()) }),
+    settings: async (patch: SettingsPatch) => provider.updateSettings({ ...patch, revision: await settingsRevision(await provider.getSettings()) }),
     /** Replace the stored settings as they are, the way an earlier version may have left them. */
     async storeSettings(data: Settings) {
       await provider.updateSettings({}); // make sure there is a record
@@ -102,7 +102,7 @@ export async function openWorkspace(kind: "convex" | "sqlite") {
     /** Save settings through the API. */
     async patchSettings(patch: object, query = "") {
       // As a careful client: based on a fresh read, unless the test says which revision.
-      const based = "revision" in patch ? patch : { ...patch, revision: settingsRevision(await provider.getSettings()) };
+      const based = "revision" in patch ? patch : { ...patch, revision: await settingsRevision(await provider.getSettings()) };
       return w.rawPatchSettings(based, query);
     },
     /** Exactly this body: no revision unless it holds one. */
@@ -112,7 +112,7 @@ export async function openWorkspace(kind: "convex" | "sqlite") {
       return { status, message: reply?.error?.message, warnings: reply?.data?.warnings };
     },
     /** Turn late fees on, the way the settings page does: every term, in one save. */
-    fees: async (terms: object = {}) => provider.updateSettings({ revision: settingsRevision(await provider.getSettings()), dunning: { lateFee:
+    fees: async (terms: object = {}) => provider.updateSettings({ revision: await settingsRevision(await provider.getSettings()), dunning: { lateFee:
       { enabled: true, type: "flat", amount: 25, graceDays: 5, recurring: "once", ...terms } } }),
     async sent(total = 100, extra: Partial<Invoice> = {}) {
       const invoice = await provider.createInvoice({ clientId: client.id, invoiceNumber: `SYN-${++n}`, issueDate: START, dueDate: DUE, status: "draft",

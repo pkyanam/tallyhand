@@ -176,21 +176,20 @@ function canonical(value: unknown): string {
 }
 
 /**
- * The revision of a set of settings: a fingerprint of their content, the same
- * in the browser, the app and Convex, so nothing extra is stored. A read returns
- * it; a save that sends it back is refused if the settings changed since.
+ * The revision of a set of settings: the first 64 bits of a SHA-256 of their
+ * content, so nothing extra is stored. A read returns it; a save that sends it
+ * back is refused if the settings changed since.
+ *
+ * Web Crypto's `crypto.subtle.digest` is the one hash every runtime this code
+ * runs in already has: Node, the Convex runtime (which lists SubtleCrypto and
+ * TextEncoder), and browsers, which offer it on https and localhost only.
  */
-export function settingsRevision(settings: Settings): string {
+export async function settingsRevision(settings: Settings): Promise<string> {
   const content = Object.fromEntries(Object.entries(normalizeSettings(settings)).filter(([key]) => !REPLY_ONLY.has(key)));
-  const text = canonical(content);
-  // Two 32-bit FNV-1a lanes: not security, only "has this changed".
-  let a = 0x811c9dc5, b = 0x01000193 ^ text.length;
-  for (let i = 0; i < text.length; i++) {
-    const c = text.charCodeAt(i);
-    a = Math.imul(a ^ c, 0x01000193) >>> 0;
-    b = Math.imul(b ^ c, 0x01000193 ^ 0x5bd1e995) >>> 0;
-  }
-  return a.toString(16).padStart(8, "0") + b.toString(16).padStart(8, "0");
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle) throw new Error("Saving late-fee settings needs a secure connection (https or localhost) in this browser.");
+  const digest = new Uint8Array(await subtle.digest("SHA-256", new TextEncoder().encode(canonical(content))));
+  return Array.from(digest.subarray(0, 8), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 const FEE_TERMS = ["type", "amount", "graceDays", "recurring", "maxTotal"] as const;
@@ -215,8 +214,8 @@ const changesTerms = (was: LateFeePolicy, now: LateFeePolicy) =>
  * written back while reminders are off would start charging the day the
  * customer turns reminders on, for terms the customer had turned off or lowered.
  */
-function revisionProblem(current: Settings, next: Settings, revision: string | undefined): string | undefined {
-  if (revision !== undefined && revision !== settingsRevision(current)) {
+async function revisionProblem(current: Settings, next: Settings, revision: string | undefined): Promise<string | undefined> {
+  if (revision !== undefined && revision !== await settingsRevision(current)) {
     return "These settings changed since you read them. Nothing was saved. Read them again, check the late-fee terms with the customer if they matter, and send the change with the new revision.";
   }
   if (revision !== undefined || !lateFeesOn(next.dunning.lateFee)) return undefined;
@@ -262,27 +261,38 @@ export function lateFeeProblem(current: Settings, patch: SettingsPatch): string 
 
 /**
  * Apply a settings patch: only the fields it names change, however deeply they
- * are nested. Lists are replaced whole. Every storage backend must use this, so
- * that changing one setting cannot reset its neighbours on some of them.
- * Throws `SettingsRuleError` for a change that must not be stored.
+ * are nested. Lists are replaced whole. Throws `SettingsRuleError` for a change
+ * that must not be stored. It does not check the revision: a save does that, in
+ * `saveSettings`.
  */
 export function mergeSettings(current: Settings, given: SettingsPatch, now = Date.now()): Settings {
-  const { revision, ...patch } = given;
+  const patch = { ...given };
+  delete patch.revision; // a save checks it; see saveSettings
   const problem = lateFeeProblem(current, patch);
   if (problem) throw new SettingsRuleError(problem);
   const merged = normalizeSettings({
     ...(mergeGroup(current as unknown as Group, patch as Group) as unknown as Settings),
     id: "singleton",
   });
-  const next = trackLateFeeTerms(current, merged, patch, now);
-  const stale = revisionProblem(current, next, revision);
+  return trackLateFeeTerms(current, merged, patch, now);
+}
+
+/**
+ * The settings a save leads to, checked against its revision. Every storage
+ * backend saves through this, with `current` read in the same transaction as
+ * the write, so that changing one setting cannot reset its neighbours on some
+ * of them and a save based on an old read is refused everywhere.
+ */
+export async function saveSettings(current: Settings, given: SettingsPatch, now = Date.now()): Promise<Settings> {
+  const next = mergeSettings(current, given, now);
+  const stale = await revisionProblem(current, next, given.revision);
   if (stale) throw new SettingsRuleError(stale, 409);
   return next;
 }
 
 /** Whether a settings change would be refused, without saving it: the refusal, or undefined. */
-export function settingsChangeProblem(current: Settings, patch: SettingsPatch): { status: 400 | 409; message: string } | undefined {
-  try { mergeSettings(current, patch); return undefined; }
+export async function settingsChangeProblem(current: Settings, patch: SettingsPatch): Promise<{ status: 400 | 409; message: string } | undefined> {
+  try { await saveSettings(current, patch); return undefined; }
   catch (error) {
     if (error instanceof SettingsRuleError) return { status: error.status, message: error.message };
     throw error;

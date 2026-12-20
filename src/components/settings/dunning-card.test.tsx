@@ -5,7 +5,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { settlePlan } from "@/core/dunning";
 import { DEFAULT_SETTINGS, type Invoice, type Settings } from "@/core/entities";
-import { mergeSettings, settingsRevision } from "@/core/settings";
+import { saveSettings, settingsRevision } from "@/core/settings";
 import type { SettingsPatch } from "@/core/storage";
 
 const update = vi.hoisted(() => vi.fn());
@@ -114,7 +114,7 @@ describe("late fees in settings", () => {
         lateFee: { enabled: false, type: "flat", amount: 2000, graceDays: 5, recurring: "once", ...lateFee } } } as Settings };
       const view = render(<DunningCard settings={state.settings} />);
       update.mockImplementation(async (patch: SettingsPatch) => {
-        state.settings = mergeSettings(state.settings, patch, Date.UTC(2027, 0, 1));
+        state.settings = await saveSettings(state.settings, patch, Date.UTC(2027, 0, 1));
         view.rerender(<DunningCard settings={state.settings} />);
         return state.settings;
       });
@@ -123,7 +123,7 @@ describe("late fees in settings", () => {
       return {
         total: () => settlePlan(invoice, state.settings, { now: dueDate + 8 * DAY, firstRunAt: 0, payment: "none" }).invoice.total,
         lateFee: () => state.settings.dunning.lateFee,
-        agent: (change: object) => act(async () => { await update({ revision: settingsRevision(state.settings), dunning: { lateFee: change } }); }),
+        agent: (change: object) => act(async () => { await update({ revision: await settingsRevision(state.settings), dunning: { lateFee: change } }); }),
       };
     };
     const confirm = () => screen.queryByRole("button", { name: "Use these amounts in USD" });
@@ -195,13 +195,13 @@ describe("late fees in settings", () => {
     expect(field(/Rate/).value).toBe("3");
   });
 
-  it("cannot be turned on with a stored percentage that is taken for a mistake", () => {
+  it("cannot be turned on with a stored percentage that is taken for a mistake", async () => {
     page({ enabled: true, type: "percent", amount: 2000 });
     expect((box() as HTMLButtonElement).disabled).toBe(true);
     // It does not stop the other terms from being saved.
     type(/Grace period/, "4");
     fireEvent.click(saveButton()!);
-    expect(update).toHaveBeenCalledWith({ revision: expect.any(String), dunning: { lateFee: { graceDays: 4 } } });
+    await waitFor(() => expect(update).toHaveBeenCalledWith({ revision: expect.any(String), dunning: { lateFee: { graceDays: 4 } } }));
   });
 
   it("previews what a run would do, with the reason for what it would skip", () => {

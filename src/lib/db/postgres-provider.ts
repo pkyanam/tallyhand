@@ -28,7 +28,7 @@
  * tests pass recording fakes. See `postgres-isolation.test.ts`.
  */
 import { newId, now } from "@/core/id";
-import { mergeSettings, normalizeSettings } from "@/core/settings";
+import { normalizeSettings, saveSettings } from "@/core/settings";
 import { DEFAULT_SETTINGS } from "@/core/entities";
 import { nextInvoiceNumber } from "@/core/billing-rules";
 import { newShareLinkId } from "@/core/share";
@@ -810,7 +810,7 @@ export class PostgresStorageProvider implements StorageProvider, EncryptedSyncSt
 
   async updateSettings(patch: SettingsPatch): Promise<Settings> {
     const current = await this.getSettings();
-    const next = mergeSettings(current, patch);
+    const next = await saveSettings(current, patch);
     await this.writeSettingsRow(next);
     return next;
   }

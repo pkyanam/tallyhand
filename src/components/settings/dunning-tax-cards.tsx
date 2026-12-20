@@ -125,7 +125,7 @@ function LateFeeTerms({ settings }: { settings: Settings }) {
   const save = async (change: LateFeeChange, based: Settings | null = settings): Promise<Settings | null> => {
     setFailed(null);
     try {
-      const next = await settingsRepo.update({ ...(based ? { revision: settingsRevision(based) } : {}), dunning: { lateFee: change } });
+      const next = await settingsRepo.update({ ...(based ? { revision: await settingsRevision(based) } : {}), dunning: { lateFee: change } });
       setEdits({});
       return next ?? based ?? settings;
     } catch {
@@ -272,10 +272,10 @@ export function DunningCard({ settings }: { settings: Settings }) {
 
   const [dunningFailed, setDunningFailed] = React.useState<string | null>(null);
   // Turning reminders back on resumes late fees too, so that save says which settings it is based on.
-  const updateDunning = (patch: Partial<Settings["dunning"]>) => {
+  const updateDunning = async (patch: Partial<Settings["dunning"]>) => {
     setDunningFailed(null);
-    return Promise.resolve(settingsRepo.update({ ...(patch.enabled === true ? { revision: settingsRevision(settings) } : {}), dunning: patch }))
-      .catch(() => setDunningFailed("This could not be saved, so nothing has changed. Reload the page and try again."));
+    try { await settingsRepo.update({ ...(patch.enabled === true ? { revision: await settingsRevision(settings) } : {}), dunning: patch }); }
+    catch { setDunningFailed("This could not be saved, so nothing has changed. Reload the page and try again."); }
   };
   const currency = workspaceCurrency(settings);
 

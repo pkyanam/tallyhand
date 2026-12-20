@@ -38,7 +38,7 @@ describe("agent onboarding", () => {
     for (const dryRun of [true, false])
       expect(await setup({ type: "flat" }, dryRun)).toMatchObject({ status: 400, body: { error: { message: expect.stringMatching(/Send the new amount together with the type\. Nothing was changed\./) } } });
     // Turning fees on says which settings it is based on.
-    const revision = settingsRevision(await getServerProvider().getSettings());
+    const revision = await settingsRevision(await getServerProvider().getSettings());
     expect((await setup({ enabled: true, type: "flat", amount: 25, currency: "USD" }, true)).status).toBe(409);
     const { body } = await (async () => {
       const res = await POST(makeRequest("/api/v1/onboarding", { method: "POST", body: JSON.stringify({ settings: { revision, dunning: { lateFee: { enabled: true, type: "flat", amount: 25, currency: "USD" } } }, dryRun: true }) }));

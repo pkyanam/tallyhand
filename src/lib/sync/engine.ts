@@ -13,6 +13,7 @@
  * (`@/components/settings/sync-card.tsx`) calls these functions.
  */
 import { getDB } from "@/lib/db/schema";
+import { settingsRevision } from "@/core/settings";
 import {
   clientRepo,
   projectRepo,
@@ -662,8 +663,9 @@ async function applyRemoteSettings(
     return;
   }
   if (snap.updatedAt > pushedAt) {
-    // Remote wins: full-document replace via a whole-object patch.
-    await settingsRepo.update(snap.entity as Parameters<typeof settingsRepo.update>[0]);
+    // Remote wins: full-document replace via a whole-object patch, based on the
+    // local settings just read, so it may turn late fees on as the server has them.
+    await settingsRepo.update({ ...(snap.entity as Parameters<typeof settingsRepo.update>[0]), revision: await settingsRevision(local) });
     await setLastPushedSettings(userId, remoteJson);
     await setSettingsPushedAt(userId, snap.updatedAt);
     result.applied = (result.applied ?? 0) + 1;

@@ -19,7 +19,7 @@ async function GETHandler(req: Request) {
   try {
     const settings = await getServerProvider().getSettings();
     // The revision lets a later save say which settings it was based on.
-    const response = ok({ ...settings, revision: settingsRevision(settings) });
+    const response = ok({ ...settings, revision: await settingsRevision(settings) });
     response.headers.set("Cache-Control", "private, no-store");
     response.headers.set("Server-Timing", `auth;dur=${(authenticated - started).toFixed(1)}, storage;dur=${(performance.now() - authenticated).toFixed(1)}, app;dur=${(performance.now() - started).toFixed(1)}`);
     return response;
@@ -39,7 +39,7 @@ async function PATCHHandler(req: Request) {
   if (!parsed.success) return badRequest("Invalid settings patch", parsed.error.issues);
   // Storage refuses the same, but its message does not reach the caller from Convex.
   const current = await getServerProvider().getSettings();
-  const problem = settingsChangeProblem(current, parsed.data);
+  const problem = await settingsChangeProblem(current, parsed.data);
   if (problem) return refused(problem);
   const warnings = lateFeeWarnings(current, parsed.data);
   if (isDryRun(req)) return ok({ dryRun: true, valid: true, patch: parsed.data, warnings });
@@ -52,7 +52,7 @@ async function PATCHHandler(req: Request) {
       throw error;
     }
     // What the save did, and anything it did not do that the caller may expect.
-    return ok({ ...settings, revision: settingsRevision(settings), ...(warnings.length > 0 ? { warnings } : {}) });
+    return ok({ ...settings, revision: await settingsRevision(settings), ...(warnings.length > 0 ? { warnings } : {}) });
   });
 }
 

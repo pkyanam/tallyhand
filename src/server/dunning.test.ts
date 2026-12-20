@@ -10,7 +10,7 @@ import { settingsRevision } from "@/core/settings";
 import type { StorageProvider as SavingProvider } from "@/core/storage";
 /** A save based on a fresh read, as every careful client makes it. */
 const fresh = async (provider: SavingProvider, patch: Parameters<SavingProvider["updateSettings"]>[0]) =>
-  provider.updateSettings({ ...patch, revision: settingsRevision(await provider.getSettings()) });
+  provider.updateSettings({ ...patch, revision: await settingsRevision(await provider.getSettings()) });
 import { runDunning } from "./dunning";
 
 const DAY = 86_400_000;

@@ -10,7 +10,7 @@
 import { expect, it } from "vitest";
 import { lateFeesOn, type LateFeePolicy } from "./dunning";
 import { DEFAULT_SETTINGS, type Settings } from "./entities";
-import { mergeSettings, pauseLateFees, settingsRevision, workspaceCurrency } from "./settings";
+import { pauseLateFees, saveSettings, settingsRevision, workspaceCurrency } from "./settings";
 import type { SettingsPatch } from "./storage";
 
 /** Small repeatable generator, so a failure can be run again. */
@@ -33,7 +33,7 @@ const starts = (rnd: (n: number) => number): Settings => {
   return { ...DEFAULT_SETTINGS, dunning: { ...DEFAULT_SETTINGS.dunning, lateFee } };
 };
 
-it("never charges an amount in a currency nobody chose it in, nor starts fees nobody switched on", () => {
+it("never charges an amount in a currency nobody chose it in, nor starts fees nobody switched on", async () => {
   const rnd = randomFrom(7), pick = <T,>(from: T[]) => from[rnd(from.length)];
   let charging = 0, writeBacks = 0, restores = 0, reminders = 0;
   for (let run = 0; run < 5000; run++) {
@@ -43,7 +43,7 @@ it("never charges an amount in a currency nobody chose it in, nor starts fees no
     // Every state so far, as a client could have read it: the settings and their revision.
     const reads: Array<{ settings: Settings; revision: string }> = [];
     for (let step = 0; step < 9; step++) {
-      reads.push({ settings, revision: settingsRevision(settings) });
+      reads.push({ settings, revision: await settingsRevision(settings) });
       const was = settings.dunning.lateFee, kind = rnd(7);
       // Which read this save is based on: usually the current one, sometimes an older one.
       const read = rnd(4) ? reads[reads.length - 1] : reads[rnd(reads.length)];
@@ -58,7 +58,7 @@ it("never charges an amount in a currency nobody chose it in, nor starts fees no
       if (kind === 6) { // reminders on or off, by the customer or a script
         const enabled = rnd(2) > 0;
         reminders++;
-        try { settings = mergeSettings(settings, { ...revision, dunning: { enabled } }, step); }
+        try { settings = await saveSettings(settings, { ...revision, dunning: { enabled } }, step); }
         catch {
           // Refused only for an old revision, or for starting reminders while fees are set without one.
           expect((stale && "revision" in revision) || (enabled && !settings.dunning.enabled && lateFeesOn(was) && !("revision" in revision))).toBe(true);
@@ -83,7 +83,7 @@ it("never charges an amount in a currency nobody chose it in, nor starts fees no
       }
       const lateFee = patch.dunning?.lateFee ?? {};
       let next;
-      try { next = mergeSettings(settings, patch, step); }
+      try { next = await saveSettings(settings, patch, step); }
       catch (error) {
         // Turning fees off, and terms that are not money, can always be saved.
         const fields = Object.keys(lateFee);
@@ -113,4 +113,4 @@ it("never charges an amount in a currency nobody chose it in, nor starts fees no
   }
   // The search reaches each kind of step often.
   expect([charging > 1500, writeBacks > 5000, restores > 5000, reminders > 5000], JSON.stringify({ charging, writeBacks, restores, reminders })).toEqual([true, true, true, true]);
-});
+}, 60_000); // 45,000 saves, each hashing the settings
