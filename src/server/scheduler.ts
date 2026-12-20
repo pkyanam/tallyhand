@@ -14,21 +14,17 @@
  * Scheduler semantics (deliberate deviation from the UI flow, documented):
  * the manual invoice flow creates a draft and only marks source tasks/
  * expenses billed when the invoice is *sent*. The scheduler runs unattended,
- * so it *claims* its sources at generation time (isBilled + invoiceId) —
- * otherwise the next run would re-bill the same entries. Drafts still need
- * a human/agent to review and send.
+ * so it marks its sources billed at generation time (isBilled + invoiceId).
+ * Work already on any invoice, drafts included, is never swept. Drafts still
+ * need a human/agent to review and send.
  */
 import { withInvoiceLinks } from "@/server/invoice-links";
-import { newId } from "@/core/id";
-import {
-  computeDueDate,
-  computeLineAmount,
-  expenseToLineItem,
-  invoiceTotals,
-  taskToLineItem,
-} from "@/core/invoice";
+import { createDraftInvoice } from "@/core/billing-workflows";
+import { sourceRefs } from "@/core/billable-work";
+import { computeDueDate, invoiceTotals } from "@/core/invoice";
 import { newInvoicePublicToken } from "@/core/id";
-import type { InvoiceLineItem } from "@/core/entities";
+import { scheduleLineItems } from "@/core/schedule-lines";
+import type { Invoice } from "@/core/entities";
 import type { StorageProvider } from "@/core/storage";
 import { computeNextRun } from "@/core/recurring";
 import type { RecurringSchedule } from "@/core/recurring";
@@ -49,68 +45,6 @@ export interface ScheduleRunResult {
   nextRunAt: number;
   occurrences: number;
   status: RecurringSchedule["status"];
-}
-
-interface Generation {
-  lineItems: InvoiceLineItem[];
-  taskIds: string[];
-  expenseIds: string[];
-}
-
-/** Build line items for one schedule run; collect source ids to claim. */
-async function generateLineItems(
-  provider: RecurringCapableProvider,
-  schedule: RecurringSchedule,
-): Promise<Generation> {
-  const lineItems: InvoiceLineItem[] = [];
-  const taskIds: string[] = [];
-  const expenseIds: string[] = [];
-
-  if (schedule.mode === "fixed") {
-    for (const li of schedule.lineItems) {
-      lineItems.push({
-        id: newId("li"),
-        description: li.description,
-        quantity: li.quantity,
-        rate: li.rate,
-        amount: computeLineAmount(li.quantity, li.rate),
-        sourceType: "manual",
-      });
-    }
-    return { lineItems, taskIds, expenseIds };
-  }
-
-  // unbilled mode: sweep unbilled tasks/expenses for this client (and project, if set)
-  const projects = await provider.listProjects();
-  const projectById = new Map(projects.map((p) => [p.id, p]));
-  const client = await provider.getClient(schedule.clientId);
-
-  const tasks = (await provider.listUnbilledTasks()).filter((t) => {
-    const project = projectById.get(t.projectId);
-    if (!project || project.clientId !== schedule.clientId) return false;
-    if (schedule.projectId && t.projectId !== schedule.projectId) return false;
-    return true;
-  });
-  for (const t of tasks) {
-    const project = projectById.get(t.projectId);
-    lineItems.push(taskToLineItem(t, project, client ?? undefined));
-    taskIds.push(t.id);
-  }
-
-  const expenses = (await provider.listExpenses()).filter((e) => {
-    if (e.isBilled) return false;
-    const project = e.projectId ? projectById.get(e.projectId) : undefined;
-    const ownerClientId = e.clientId ?? project?.clientId;
-    if (ownerClientId !== schedule.clientId) return false;
-    if (schedule.projectId && e.projectId !== schedule.projectId) return false;
-    return true;
-  });
-  for (const e of expenses) {
-    lineItems.push(expenseToLineItem(e));
-    expenseIds.push(e.id);
-  }
-
-  return { lineItems, taskIds, expenseIds };
 }
 
 /**
@@ -141,48 +75,51 @@ function advanceAfterRun(
   return { occurrences, nextRunAt, lastRunAt: nowMs, status };
 }
 
+/** Create the draft for one run, or undefined when there is nothing to bill. */
+async function generateDraft(
+  provider: RecurringCapableProvider,
+  schedule: RecurringSchedule,
+  nowMs: number,
+): Promise<Invoice | undefined> {
+  const lineItems = await scheduleLineItems(provider, schedule);
+  if (lineItems.length === 0) return undefined;
+  const settings = await provider.getSettings();
+  const { subtotal, total } = invoiceTotals(lineItems);
+  return createDraftInvoice(provider, {
+    clientId: schedule.clientId,
+    issueDate: nowMs,
+    dueDate: computeDueDate(nowMs, settings.invoice.paymentTermsDays),
+    status: "draft",
+    lineItems,
+    subtotal,
+    total,
+    notes: `Auto-generated from recurring schedule "${schedule.name}". Review before sending.`,
+    publicToken: newInvoicePublicToken(),
+    cloudLinkEnabled: true,
+  });
+}
+
 /** Execute a single schedule run: maybe create a draft invoice, always advance. */
 export async function runSchedule(
   provider: RecurringCapableProvider,
   schedule: RecurringSchedule,
   nowMs: number = Date.now(),
 ): Promise<ScheduleRunResult> {
-  const { lineItems, taskIds, expenseIds } = await generateLineItems(provider, schedule);
+  const invoice = await generateDraft(provider, schedule, nowMs).catch((error: unknown) => {
+    // Another request took some of this work between the read and the write.
+    // Sweep again: what it took is no longer ready to bill.
+    if ((error as { status?: number } | null)?.status !== 409) throw error;
+    return generateDraft(provider, schedule, nowMs);
+  });
 
-  let invoiceId: string | null = null;
-  let skipped: "empty" | null = null;
-
-  if (lineItems.length === 0) {
-    skipped = "empty";
-  } else {
-    const settings = await provider.getSettings();
-    const { subtotal, total } = invoiceTotals(lineItems);
-    const invoiceNumber = await provider.assignNextInvoiceNumber();
-    const issueDate = nowMs;
-    const invoice = await provider.createInvoice({
-      clientId: schedule.clientId,
-      invoiceNumber,
-      issueDate,
-      dueDate: computeDueDate(issueDate, settings.invoice.paymentTermsDays),
-      status: "draft",
-      lineItems,
-      subtotal,
-      total,
-      notes: `Auto-generated from recurring schedule "${schedule.name}". Review before sending.`,
-      publicToken: newInvoicePublicToken(),
-      cloudLinkEnabled: true,
-    });
-    // Claim sources now: the scheduler is unattended, so reserving the
-    // entries prevents the next run from billing them twice. (The UI flow
-    // claims on send instead — see module docstring.)
-    for (const tid of taskIds) {
-      await provider.updateTask(tid, { isBilled: true, invoiceId: invoice.id });
-    }
-    for (const eid of expenseIds) {
-      await provider.updateExpense(eid, { isBilled: true, invoiceId: invoice.id });
+  if (invoice) {
+    // The draft already holds this work. Marking it billed as well keeps it
+    // out of "unbilled" lists while the unattended draft waits for review.
+    for (const { kind, id } of sourceRefs(invoice.lineItems)) {
+      const claim = { isBilled: true, invoiceId: invoice.id };
+      await (kind === "task" ? provider.updateTask(id, claim) : provider.updateExpense(id, claim));
     }
     await withInvoiceLinks(invoice, true);
-    invoiceId = invoice.id;
   }
 
   const advanced = advanceAfterRun(schedule, nowMs);
@@ -190,8 +127,8 @@ export async function runSchedule(
 
   return {
     scheduleId: schedule.id,
-    invoiceId,
-    skipped,
+    invoiceId: invoice?.id ?? null,
+    skipped: invoice ? null : "empty",
     nextRunAt: advanced.nextRunAt,
     occurrences: advanced.occurrences,
     status: advanced.status,

@@ -3,6 +3,8 @@ import { getServerProvider } from "@/server/provider";
 import { requireApiOrSession } from "../_lib/sync-auth";
 import { badRequest, conflict, created, notFound, paginated, parsePagination } from "@/server/http";
 import { withIdempotency } from "../_lib/idempotency";
+import { withBillingErrors } from "../invoices/_lib/billing-errors";
+import { assertEntryCreatable } from "@/core/billing-workflows";
 import { taskCreateSchema } from "@/server/validation";
 import {
   aliasedParam,
@@ -74,8 +76,10 @@ async function POSTHandler(req: Request) {
     if (parsed.data.endAt !== 0 && parsed.data.endAt < parsed.data.startAt) {
       return badRequest("endAt must be >= startAt (or 0 for an open timer)");
     }
-    const task = await provider.createTask(parsed.data);
-    return created(task);
+    return withBillingErrors(async () => {
+      await assertEntryCreatable(provider, "task", parsed.data);
+      return created(await provider.createTask(parsed.data));
+    });
   });
 }
 

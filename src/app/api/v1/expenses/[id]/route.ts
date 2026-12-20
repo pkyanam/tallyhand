@@ -4,7 +4,8 @@ import { requireApiOrSession } from "../../_lib/sync-auth";
 import { badRequest, noContent, notFound, ok } from "@/server/http";
 import { withIdempotency } from "../../_lib/idempotency";
 import { expensePatchSchema } from "@/server/validation";
-import { conflict } from "../../_lib/errors";
+import { assertEntryDeletable, checkedEntryPatch, exclusively } from "@/core/billing-workflows";
+import { withBillingErrors } from "../../invoices/_lib/billing-errors";
 import { isDryRun } from "../../_lib/query";
 
 export const runtime = "nodejs";
@@ -45,9 +46,13 @@ async function PATCHHandler(
       const client = await provider.getClient(parsed.data.clientId);
       if (!client) return notFound(`client "${parsed.data.clientId}"`);
     }
-    await provider.updateExpense(params.id, parsed.data);
-    const updated = await provider.getExpense(params.id);
-    return ok(updated);
+    return withBillingErrors(async () => {
+      await exclusively(provider, async () => {
+        const current = (await provider.getExpense(params.id)) ?? existing;
+        await provider.updateExpense(params.id, await checkedEntryPatch(provider, "expense", current, parsed.data));
+      });
+      return ok(await provider.getExpense(params.id));
+    });
   });
 }
 
@@ -60,25 +65,22 @@ async function DELETEHandler(
   const provider = getServerProvider();
   const existing = await provider.getExpense(params.id);
   if (!existing) return notFound("expense");
-  if (existing.isBilled) {
-    return conflict(
-      "This expense is billed on an invoice — deleting it would corrupt invoice lineage. Delete the invoice first if it is still a draft.",
-      { id: existing.id, invoiceId: existing.invoiceId },
-    );
-  }
-  if (isDryRun(req)) {
-    return ok({
-      dryRun: true,
-      wouldDelete: {
-        entity: "expense",
-        id: existing.id,
-        amount: existing.amount,
-        category: existing.category,
-      },
-    });
-  }
-  await provider.removeExpense(params.id);
-  return noContent();
+  return withBillingErrors(async () => {
+    await assertEntryDeletable(provider, "expense", existing);
+    if (isDryRun(req)) {
+      return ok({
+        dryRun: true,
+        wouldDelete: {
+          entity: "expense",
+          id: existing.id,
+          amount: existing.amount,
+          category: existing.category,
+        },
+      });
+    }
+    await provider.removeExpense(params.id);
+    return noContent();
+  });
 }
 
 export const GET = withApiRequestCache(GETHandler);

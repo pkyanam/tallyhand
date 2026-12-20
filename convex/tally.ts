@@ -20,6 +20,12 @@ import { DEFAULT_SETTINGS } from "../src/core/entities";
 import { taskPatchSchema } from "../src/server/validation";
 import { normalizeSettings } from "../src/core/settings";
 import { formatInvoiceNumber } from "../src/core/invoice";
+import type { Invoice } from "../src/core/entities";
+import {
+  allowedEntryPatch, allowedInvoicePatch, assertDeletable, assertEntryRemovable, assertNumberFree,
+  assertSourcesAvailable, assertTotalsMatch, billingStateFor, BillingRuleError, entryPatchNeedsHolder,
+  heldEntries, refKey, sourceRefs, type EntryKind, type SourceRef,
+} from "../src/core/billing-rules";
 
 /** Normalize persisted settings the same way the Dexie provider does. */
 function normalize(data: unknown) {
@@ -78,6 +84,81 @@ async function patchDoc(
   }
   await ctx.db.patch(doc._id, clean);
   return { updated: true };
+}
+
+// ---------------------------------------------------------------------------
+// billing locks — a Convex mutation is one serializable transaction, so a
+// check here and the write after it cannot be separated by another request.
+// ---------------------------------------------------------------------------
+
+const entryTable = (kind: EntryKind) => (kind === "task" ? "tasks" : "expenses");
+
+/** Refuse with a code the API transport understands (see src/lib/db/convex-client.ts). */
+function enforce<T>(rule: () => T): T {
+  try {
+    return rule();
+  } catch (error) {
+    if (!(error instanceof BillingRuleError)) throw error;
+    throw new ConvexError({ code: error.status === 400 ? "BAD_REQUEST" : "CONFLICT", message: error.message });
+  }
+}
+
+async function ownInvoices(ctx: ReadCtx, userId: string): Promise<Invoice[]> {
+  return (await ctx.db.query("invoices").withIndex("by_user", (q) => q.eq("userId", userId)).collect()) as never;
+}
+
+async function entriesFor(ctx: ReadCtx, userId: string, refs: SourceRef[]) {
+  const entries = new Map();
+  for (const ref of refs) {
+    const doc = await docById(ctx, entryTable(ref.kind), userId, ref.id);
+    if (doc) entries.set(refKey(ref), doc);
+  }
+  return entries;
+}
+
+/** Point entries at `invoice`; `isBilled` follows its status. */
+async function claimEntries(ctx: WriteCtx, userId: string, refs: SourceRef[], invoice: Pick<Invoice, "id" | "status">) {
+  for (const doc of (await entriesFor(ctx, userId, refs)).values()) {
+    await ctx.db.patch(doc._id, {
+      isBilled: invoice.status !== "draft", invoiceId: invoice.id, updatedAt: Date.now() });
+  }
+}
+
+/** Free entries that `invoiceId` no longer lists, or hand them to another invoice that does. */
+async function releaseEntries(ctx: WriteCtx, userId: string, invoiceId: string, stillListed: unknown, invoices: Invoice[]) {
+  const keep = new Set(sourceRefs(stillListed).map(refKey));
+  const held = heldEntries(invoices, invoiceId);
+  for (const kind of ["task", "expense"] as const) {
+    const docs = await ctx.db.query(entryTable(kind)).withIndex("by_user", (q) => q.eq("userId", userId)).collect();
+    for (const doc of docs) {
+      const key = refKey({ kind, id: doc.id });
+      // Patching a field to undefined removes it from the document.
+      if (doc.invoiceId === invoiceId && !keep.has(key))
+        await ctx.db.patch(doc._id, { ...billingStateFor(held.get(key)), updatedAt: Date.now() });
+    }
+  }
+}
+
+async function holderOf(ctx: ReadCtx, userId: string, kind: EntryKind, id: string) {
+  return heldEntries(await ownInvoices(ctx, userId)).get(refKey({ kind, id }));
+}
+
+/** Apply the entry rules to a patch; `current` is undefined for a new entry. */
+async function checkedEntry<P extends object>(ctx: ReadCtx, userId: string, kind: EntryKind, id: string,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  current: any, patch: P): Promise<P> {
+  if (current && !entryPatchNeedsHolder(current, patch)) return patch;
+  const holder = await holderOf(ctx, userId, kind, id);
+  return enforce(() => allowedEntryPatch(kind, current, patch, holder));
+}
+
+async function removeEntry(ctx: WriteCtx, userId: string, kind: EntryKind, id: string) {
+  const doc = await docById(ctx, entryTable(kind), userId, id);
+  if (doc) {
+    const holder = await holderOf(ctx, userId, kind, id);
+    enforce(() => assertEntryRemovable(kind, doc as never, holder));
+  }
+  return removeDoc(ctx, entryTable(kind), userId, id);
 }
 
 // ---------------------------------------------------------------------------
@@ -302,6 +383,8 @@ export const tasksCreate = mutationGeneric({
     if (await docById(ctx, "tasks", userId, doc.id)) {
       throw new ConvexError({ code: "CONFLICT", message: "Record already exists" });
     }
+    if (args.isBilled || args.invoiceId !== undefined)
+      await checkedEntry(ctx, userId, "task", doc.id, undefined, { isBilled: args.isBilled, invoiceId: args.invoiceId });
     await ctx.db.insert("tasks", doc);
     return doc;
   },
@@ -317,13 +400,13 @@ export const tasksUpdate = mutationGeneric({
     if (patch.startAt !== undefined || patch.endAt !== undefined) {
       patch.durationMinutes = Math.max(0, Math.round(((patch.endAt ?? current.endAt) - (patch.startAt ?? current.startAt)) / 60_000));
     }
-    return patchDoc(ctx, "tasks", userId, args.id, patch);
+    return patchDoc(ctx, "tasks", userId, args.id, await checkedEntry(ctx, userId, "task", args.id, current, patch));
   },
 });
 
 export const tasksRemove = mutationGeneric({
   args: { userId: v.string(), id: v.string() },
-  handler: async (ctx, args) => removeDoc(ctx, "tasks", needUser(args.userId), args.id),
+  handler: async (ctx, args) => removeEntry(ctx, needUser(args.userId), "task", args.id),
 });
 
 // ---------------------------------------------------------------------------
@@ -385,6 +468,8 @@ export const expensesCreate = mutationGeneric({
     if (await docById(ctx, "expenses", userId, doc.id)) {
       throw new ConvexError({ code: "CONFLICT", message: "Record already exists" });
     }
+    if (args.isBilled || args.invoiceId !== undefined)
+      await checkedEntry(ctx, userId, "expense", doc.id, undefined, { isBilled: args.isBilled, invoiceId: args.invoiceId });
     await ctx.db.insert("expenses", doc);
     return doc;
   },
@@ -392,13 +477,17 @@ export const expensesCreate = mutationGeneric({
 
 export const expensesUpdate = mutationGeneric({
   args: { userId: v.string(), id: v.string(), patch: v.any() },
-  handler: async (ctx, args) =>
-    patchDoc(ctx, "expenses", needUser(args.userId), args.id, args.patch),
+  handler: async (ctx, args) => {
+    const userId = needUser(args.userId);
+    const current = await docById(ctx, "expenses", userId, args.id);
+    if (!current) throw new Error(`expenses/${args.id} not found`);
+    return patchDoc(ctx, "expenses", userId, args.id, await checkedEntry(ctx, userId, "expense", args.id, current, args.patch));
+  },
 });
 
 export const expensesRemove = mutationGeneric({
   args: { userId: v.string(), id: v.string() },
-  handler: async (ctx, args) => removeDoc(ctx, "expenses", needUser(args.userId), args.id),
+  handler: async (ctx, args) => removeEntry(ctx, needUser(args.userId), "expense", args.id),
 });
 
 // ---------------------------------------------------------------------------
@@ -513,20 +602,59 @@ export const invoicesCreate = mutationGeneric({
     if (await docById(ctx, "invoices", userId, doc.id)) {
       throw new ConvexError({ code: "CONFLICT", message: "Record already exists" });
     }
+    const invoices = await ownInvoices(ctx, userId);
+    const refs = sourceRefs(args.lineItems);
+    const entries = await entriesFor(ctx, userId, refs);
+    enforce(() => {
+      if (args.status !== "draft") throw new BillingRuleError("Invoices are always created as drafts", 400);
+      assertTotalsMatch(args.lineItems, args);
+      assertNumberFree(invoices, args.invoiceNumber);
+      assertSourcesAvailable(refs, args.id, invoices, entries);
+    });
     await ctx.db.insert("invoices", doc);
+    await claimEntries(ctx, userId, refs, { id: args.id, status: "draft" });
     return doc;
   },
 });
 
 export const invoicesUpdate = mutationGeneric({
   args: { userId: v.string(), id: v.string(), patch: v.any() },
-  handler: async (ctx, args) =>
-    patchDoc(ctx, "invoices", needUser(args.userId), args.id, args.patch),
+  handler: async (ctx, args) => {
+    const userId = needUser(args.userId);
+    const current = (await docById(ctx, "invoices", userId, args.id)) as Invoice | null;
+    if (!current) throw new Error(`invoices/${args.id} not found`);
+    const patch = enforce(() => allowedInvoicePatch(current, args.patch));
+    if (Object.keys(patch).length === 0) return { updated: true };
+    const invoices = patch.lineItems || patch.invoiceNumber !== undefined ? await ownInvoices(ctx, userId) : [];
+    const before = new Set(sourceRefs(current.lineItems).map(refKey));
+    const refs = sourceRefs(patch.lineItems);
+    const added = refs.filter((ref) => !before.has(refKey(ref)));
+    const entries = await entriesFor(ctx, userId, added);
+    enforce(() => {
+      if (patch.invoiceNumber !== undefined && patch.invoiceNumber.trim() !== current.invoiceNumber.trim())
+        assertNumberFree(invoices, patch.invoiceNumber, current.id);
+      assertSourcesAvailable(refs, current.id, [], new Map()); // each entry once
+      assertSourcesAvailable(added, current.id, invoices, entries);
+    });
+    await patchDoc(ctx, "invoices", userId, args.id, patch);
+    if (patch.lineItems) {
+      await releaseEntries(ctx, userId, current.id, patch.lineItems, invoices);
+      await claimEntries(ctx, userId, added, current);
+    }
+    return { updated: true };
+  },
 });
 
 export const invoicesRemove = mutationGeneric({
   args: { userId: v.string(), id: v.string() },
-  handler: async (ctx, args) => removeDoc(ctx, "invoices", needUser(args.userId), args.id),
+  handler: async (ctx, args) => {
+    const userId = needUser(args.userId);
+    const invoice = (await docById(ctx, "invoices", userId, args.id)) as Invoice | null;
+    if (!invoice) return { removed: false };
+    enforce(() => assertDeletable(invoice));
+    await releaseEntries(ctx, userId, invoice.id, [], await ownInvoices(ctx, userId));
+    return removeDoc(ctx, "invoices", userId, args.id);
+  },
 });
 
 // ---------------------------------------------------------------------------
@@ -816,22 +944,18 @@ export const markInvoiceSent = mutationGeneric({
     const userId = needUser(args.userId);
     const invoice = await docById(ctx, "invoices", userId, args.invoiceId);
     if (!invoice) throw new Error(`invoices/${args.invoiceId} not found`);
-    const now = Date.now();
-    await ctx.db.patch(invoice._id, { status: "sent", updatedAt: now });
-    const lineItems = Array.isArray(invoice.lineItems) ? invoice.lineItems : [];
-    for (const li of lineItems) {
-      if (!li?.sourceId) continue;
-      const table = li.sourceType === "task" ? "tasks" : li.sourceType === "expense" ? "expenses" : null;
-      if (!table) continue;
-      const doc = await docById(ctx, table, userId, li.sourceId);
-      if (doc) {
-        await ctx.db.patch(doc._id, {
-          isBilled: true,
-          invoiceId: invoice.id,
-          updatedAt: now,
-        });
-      }
-    }
+    // A repeated send must not move updatedAt: online collection uses it as
+    // the invoice revision.
+    if (invoice.status === "sent") return { sent: true };
+    const refs = sourceRefs(invoice.lineItems);
+    const invoices = refs.length > 0 ? await ownInvoices(ctx, userId) : [];
+    const entries = await entriesFor(ctx, userId, refs);
+    enforce(() => {
+      if (invoice.status === "paid") throw new BillingRuleError("Invoice is already paid — it cannot go back to sent");
+      assertSourcesAvailable(refs, invoice.id, invoices, entries);
+    });
+    await ctx.db.patch(invoice._id, { status: "sent", updatedAt: Date.now() });
+    await claimEntries(ctx, userId, refs, { id: invoice.id, status: "sent" });
     return { sent: true };
   },
 });
@@ -842,6 +966,9 @@ export const markInvoicePaid = mutationGeneric({
     const userId = needUser(args.userId);
     const invoice = await docById(ctx, "invoices", userId, args.invoiceId);
     if (!invoice) throw new Error(`invoices/${args.invoiceId} not found`);
+    if (invoice.status === "draft") {
+      throw new ConvexError({ code: "CONFLICT", message: "Invoice must be sent before it can be marked paid" });
+    }
     if(invoice.status!=="paid") {
       const now=Date.now();
       await ctx.db.patch(invoice._id, {status:"paid",updatedAt:now,...(!invoice.manualPaymentAssertion?{manualPaymentAssertion:{source:"manual" as const,recordedAt:now,actorId:userId,total:invoice.total,currency:invoice.currency??"USD"}}:{})});

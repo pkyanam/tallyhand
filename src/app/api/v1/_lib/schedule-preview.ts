@@ -7,22 +7,13 @@
  * line items, estimated total, advanced nextRunAt/occurrences — without
  * creating invoices, claiming sources, or advancing the schedule.
  *
- * Lives here instead of `src/server/scheduler.ts` because that module is
- * outside the API layer's ownership. The generation logic is intentionally
- * kept in lockstep with the server's `generateLineItems`/`advanceAfterRun`
- * (same filters, same `@/core` line-item builders, same catch-up policy):
- * any behavior change there must be mirrored here.
+ * Line items come from the same `scheduleLineItems` the real run uses. Only
+ * the catch-up policy in `advanceAfterRun` is mirrored here by hand.
  */
-import { newId } from "@/core/id";
-import {
-  computeLineAmount,
-  expenseToLineItem,
-  invoiceTotals,
-  taskToLineItem,
-} from "@/core/invoice";
+import { invoiceTotals } from "@/core/invoice";
+import { scheduleLineItems } from "@/core/schedule-lines";
 import { computeNextRun } from "@/core/recurring";
 import type { RecurringSchedule } from "@/core/recurring";
-import type { InvoiceLineItem } from "@/core/entities";
 import type { StorageProvider } from "@/core/storage";
 
 export interface ScheduleRunPreview {
@@ -35,61 +26,6 @@ export interface ScheduleRunPreview {
   nextRunAt: number;
   occurrences: number;
   status: RecurringSchedule["status"];
-}
-
-/**
- * Build the line items one schedule run would generate (no writes).
- * Mirrors the server scheduler's generation: fixed mode copies the
- * schedule's line items; unbilled mode sweeps unbilled tasks/expenses for
- * this client (and project, when set).
- */
-async function previewLineItems(
-  provider: StorageProvider,
-  schedule: RecurringSchedule,
-): Promise<InvoiceLineItem[]> {
-  const lineItems: InvoiceLineItem[] = [];
-
-  if (schedule.mode === "fixed") {
-    for (const li of schedule.lineItems) {
-      lineItems.push({
-        id: newId("li"),
-        description: li.description,
-        quantity: li.quantity,
-        rate: li.rate,
-        amount: computeLineAmount(li.quantity, li.rate),
-        sourceType: "manual",
-      });
-    }
-    return lineItems;
-  }
-
-  const projects = await provider.listProjects();
-  const projectById = new Map(projects.map((p) => [p.id, p]));
-  const client = await provider.getClient(schedule.clientId);
-
-  const tasks = (await provider.listUnbilledTasks()).filter((t) => {
-    const project = projectById.get(t.projectId);
-    if (!project || project.clientId !== schedule.clientId) return false;
-    if (schedule.projectId && t.projectId !== schedule.projectId) return false;
-    return true;
-  });
-  for (const t of tasks) {
-    lineItems.push(taskToLineItem(t, projectById.get(t.projectId), client ?? undefined));
-  }
-
-  const expenses = (await provider.listExpenses()).filter((e) => {
-    if (e.isBilled) return false;
-    const project = e.projectId ? projectById.get(e.projectId) : undefined;
-    const ownerClientId = e.clientId ?? project?.clientId;
-    if (ownerClientId !== schedule.clientId) return false;
-    if (schedule.projectId && e.projectId !== schedule.projectId) return false;
-    return true;
-  });
-  for (const e of expenses) {
-    lineItems.push(expenseToLineItem(e));
-  }
-
-  return lineItems;
 }
 
 /**
@@ -124,7 +60,7 @@ export async function previewScheduleRun(
   schedule: RecurringSchedule,
   nowMs: number = Date.now(),
 ): Promise<ScheduleRunPreview> {
-  const lineItems = await previewLineItems(provider, schedule);
+  const lineItems = await scheduleLineItems(provider, schedule);
   const { total } = invoiceTotals(lineItems);
   const advanced = previewAdvance(schedule, nowMs);
   return {

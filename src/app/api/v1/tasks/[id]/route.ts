@@ -4,7 +4,8 @@ import { requireApiOrSession } from "../../_lib/sync-auth";
 import { badRequest, noContent, notFound, ok } from "@/server/http";
 import { withIdempotency } from "../../_lib/idempotency";
 import { taskPatchSchema } from "@/server/validation";
-import { conflict } from "../../_lib/errors";
+import { assertEntryDeletable, checkedEntryPatch, exclusively } from "@/core/billing-workflows";
+import { withBillingErrors } from "../../invoices/_lib/billing-errors";
 import { isDryRun } from "../../_lib/query";
 
 export const runtime = "nodejs";
@@ -46,9 +47,13 @@ async function PATCHHandler(
     if (endAt !== 0 && endAt < startAt) {
       return badRequest("endAt must be >= startAt (or 0 for an open timer)");
     }
-    await provider.updateTask(params.id, parsed.data);
-    const updated = await provider.getTask(params.id);
-    return ok(updated);
+    return withBillingErrors(async () => {
+      await exclusively(provider, async () => {
+        const current = (await provider.getTask(params.id)) ?? existing;
+        await provider.updateTask(params.id, await checkedEntryPatch(provider, "task", current, parsed.data));
+      });
+      return ok(await provider.getTask(params.id));
+    });
   });
 }
 
@@ -61,25 +66,22 @@ async function DELETEHandler(
   const provider = getServerProvider();
   const existing = await provider.getTask(params.id);
   if (!existing) return notFound("task");
-  if (existing.isBilled) {
-    return conflict(
-      "This task is billed on an invoice — deleting it would corrupt invoice lineage. Delete the invoice first if it is still a draft.",
-      { id: existing.id, invoiceId: existing.invoiceId },
-    );
-  }
-  if (isDryRun(req)) {
-    return ok({
-      dryRun: true,
-      wouldDelete: {
-        entity: "task",
-        id: existing.id,
-        name: existing.name,
-        durationMinutes: existing.durationMinutes,
-      },
-    });
-  }
-  await provider.removeTask(params.id);
-  return noContent();
+  return withBillingErrors(async () => {
+    await assertEntryDeletable(provider, "task", existing);
+    if (isDryRun(req)) {
+      return ok({
+        dryRun: true,
+        wouldDelete: {
+          entity: "task",
+          id: existing.id,
+          name: existing.name,
+          durationMinutes: existing.durationMinutes,
+        },
+      });
+    }
+    await provider.removeTask(params.id);
+    return noContent();
+  });
 }
 
 export const GET = withApiRequestCache(GETHandler);

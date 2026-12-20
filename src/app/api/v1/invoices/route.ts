@@ -7,6 +7,8 @@ import { invoiceCreateSchema, type InvoiceCreate } from "@/server/validation";
 import { withInvoiceLinks } from "@/server/invoice-links";
 import { newId, newInvoicePublicToken } from "@/core/id";
 import { computeLineAmount, computeDueDate, invoiceTotals } from "@/core/invoice";
+import { createDraftInvoice } from "@/core/billing-workflows";
+import { withBillingErrors } from "./_lib/billing-errors";
 import type { InvoiceCreateInput, StorageProvider } from "@/core/storage";
 import type { InvoiceLineItem } from "@/core/entities";
 import {
@@ -24,13 +26,13 @@ const SORT_FIELDS = ["issueDate", "dueDate", "total", "invoiceNumber", "createdA
 
 /**
  * Fill server-side defaults for an invoice create: line-item ids/amounts,
- * subtotal/total, invoice number, status, and public token. Agents may omit
- * anything the server can derive — send line items and we do the math.
+ * subtotal/total, status, and public token. Agents may omit anything the
+ * server can derive — send line items and we do the math.
  */
 async function buildInvoiceInput(
   provider: StorageProvider,
   input: InvoiceCreate,
-): Promise<InvoiceCreateInput> {
+): Promise<Omit<InvoiceCreateInput, "invoiceNumber"> & { invoiceNumber?: string }> {
   const settings = await provider.getSettings();
   const defaultTaxRate = settings.invoice.defaultTaxRate;
   const lineItems: InvoiceLineItem[] = input.lineItems.map((li) => ({
@@ -53,7 +55,8 @@ async function buildInvoiceInput(
   return {
     ...(input.id ? { id: input.id } : {}),
     clientId: input.clientId,
-    invoiceNumber: input.invoiceNumber ?? (await provider.assignNextInvoiceNumber()),
+    // Omitted = the workflow assigns the next free number.
+    ...(input.invoiceNumber ? { invoiceNumber: input.invoiceNumber } : {}),
     issueDate: input.issueDate,
     dueDate: input.dueDate ?? computeDueDate(input.issueDate, settings.invoice.paymentTermsDays),
     status: input.status ?? "draft",
@@ -156,10 +159,9 @@ async function POSTHandler(req: Request) {
         'Invoices are always created as drafts — change status via POST /invoices/{id}/send and /paid',
       );
     }
-    const invoice = await provider.createInvoice(
-      await buildInvoiceInput(provider, parsed.data),
-    );
-    return created(await withInvoiceLinks(invoice, true));
+    const input = await buildInvoiceInput(provider, parsed.data);
+    return withBillingErrors(async () =>
+      created(await withInvoiceLinks(await createDraftInvoice(provider, input), true)));
   });
 }
 

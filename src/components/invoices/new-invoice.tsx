@@ -13,16 +13,15 @@ import { InvoiceEditor } from "./invoice-editor";
 import {
   clientRepo,
   expenseRepo,
-  invoiceRepo,
   projectRepo,
   settingsRepo,
   taskRepo,
 } from "@/lib/db/repos";
 import { newId, newInvoicePublicToken } from "@/lib/db/id";
 import {
-  assignNextInvoiceNumber,
   buildUnbilledLineItems,
   computeDueDate,
+  createInvoiceDraft,
   formatInvoiceNumber,
   inferClientIdFromSelection,
   invoiceTotals,
@@ -202,14 +201,12 @@ export function NewInvoiceContent() {
         settings.invoice.numberPrefix,
         settings.invoice.nextNumber,
       );
-      let finalNumber = draft.invoiceNumber.trim();
-      if (!finalNumber || finalNumber === preview) {
-        finalNumber = await assignNextInvoiceNumber();
-      }
-      const created = await invoiceRepo.create({
+      const typedNumber = draft.invoiceNumber.trim();
+      const created = await createInvoiceDraft({
         id: draft.id,
         clientId: draft.clientId,
-        invoiceNumber: finalNumber,
+        // Untouched preview = let the next free number be assigned.
+        ...(typedNumber && typedNumber !== preview ? { invoiceNumber: typedNumber } : {}),
         issueDate: draft.issueDate,
         dueDate: draft.dueDate,
         status: "draft",
@@ -240,6 +237,8 @@ export function NewInvoiceContent() {
         template: draft.template,
       });
       router.replace(`/invoices/${created.id}`);
+    } catch (error) {
+      showNotice(error instanceof Error ? error.message : "Could not save this invoice.");
     } finally {
       setSaving(false);
     }

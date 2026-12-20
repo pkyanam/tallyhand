@@ -488,6 +488,8 @@ function TimesheetEntryEditor({
           <label className="flex items-center gap-2 text-sm">
             <Checkbox
               checked={draft.isBilled}
+              // Work is billed by sending an invoice, never by hand.
+              disabled={!baseline.isBilled}
               onCheckedChange={(checked) =>
                 setDraft((current) => ({
                   ...current,
@@ -495,7 +497,7 @@ function TimesheetEntryEditor({
                 }))
               }
             />
-            Mark as billed
+            Billed
           </label>
 
           {project ? (

@@ -4,6 +4,8 @@ import { requireApiOrSession } from "../../_lib/sync-auth";
 import { badRequest, created } from "@/server/http";
 import { conflict } from "../../_lib/errors";
 import { withIdempotency } from "../../_lib/idempotency";
+import { withBillingErrors } from "../../invoices/_lib/billing-errors";
+import { assertEntryCreatable } from "@/core/billing-workflows";
 import { expenseCreateSchema } from "@/server/validation";
 import { MAX_BULK_ITEMS, findDuplicateIds, validateBulk } from "../../_lib/bulk";
 
@@ -76,11 +78,15 @@ async function POSTHandler(req: Request) {
       return badRequest("Invalid expense items", errors);
     }
 
-    const createdItems = [];
-    for (const item of validated.items) {
-      createdItems.push(await provider.createExpense(item));
-    }
-    return created(createdItems);
+    return withBillingErrors(async () => {
+      // Check every item before the first write, like the validation above.
+      for (const item of validated.items) await assertEntryCreatable(provider, "expense", item);
+      const createdItems = [];
+      for (const item of validated.items) {
+        createdItems.push(await provider.createExpense(item));
+      }
+      return created(createdItems);
+    });
   });
 }
 

@@ -98,6 +98,9 @@ function createFakeProvider(): { provider: StorageProvider; state: FakeState } {
     async listExpenses() {
       return Array.from(state.expenses.values());
     },
+    async getExpense(id: ID) {
+      return state.expenses.get(id);
+    },
     async updateExpense(id: ID, patch: Partial<Expense>) {
       const e = state.expenses.get(id);
       if (!e) throw new Error(`expense not found: ${id}`);
@@ -111,6 +114,9 @@ function createFakeProvider(): { provider: StorageProvider; state: FakeState } {
       return Array.from(state.clients.values());
     },
 
+    async listInvoices() {
+      return Array.from(state.invoices.values());
+    },
     async createInvoice(input: Partial<Invoice> & { clientId: ID }) {
       if (state.failInvoiceCreateForClients.has(input.clientId)) {
         throw new Error("boom: invoice storage failed");

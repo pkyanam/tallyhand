@@ -803,7 +803,12 @@ function TaskRow({
       setEdit(null);
       return;
     }
-    if (n !== t.durationMinutes) await taskRepo.update(t.id, { durationMinutes: n });
+    setDeleteError(null);
+    try {
+      if (n !== t.durationMinutes) await taskRepo.update(t.id, { durationMinutes: n });
+    } catch (error) {
+      setDeleteError(error instanceof Error ? error.message : "Could not update this entry.");
+    }
     setEdit(null);
   };
 
@@ -1019,7 +1024,12 @@ function ExpenseRow({
       setEdit(null);
       return;
     }
-    if (n !== e.amount) await expenseRepo.update(e.id, { amount: n });
+    setDeleteError(null);
+    try {
+      if (n !== e.amount) await expenseRepo.update(e.id, { amount: n });
+    } catch (error) {
+      setDeleteError(error instanceof Error ? error.message : "Could not update this expense.");
+    }
     setEdit(null);
   };
 

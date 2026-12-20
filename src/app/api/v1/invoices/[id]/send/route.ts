@@ -4,7 +4,8 @@ import { getServerProvider } from "@/server/provider";
 import { requireApiOrSession } from "../../../_lib/sync-auth";
 import { notFound, ok } from "@/server/http";
 import { withIdempotency } from "../../../_lib/idempotency";
-import { conflict } from "../../../_lib/errors";
+import { assertSendable, sendInvoice } from "@/core/billing-workflows";
+import { withBillingErrors } from "../../_lib/billing-errors";
 import { isDryRun } from "../../../_lib/query";
 
 export const runtime = "nodejs";
@@ -12,6 +13,7 @@ export const runtime = "nodejs";
 /**
  * Mark an invoice sent. Idempotent: flips status to "sent" and marks every
  * task/expense referenced by its line items as billed. Safe to retry.
+ * Refused (409) when any of that work is on another invoice.
  * `?dry_run=true` returns what would change without mutating. Dry-run
  * responses are never stored under an Idempotency-Key.
  */
@@ -24,32 +26,29 @@ async function POSTHandler(
   const provider = getServerProvider();
   const invoice = await provider.getInvoice(params.id);
   if (!invoice) return notFound("invoice");
-  if (invoice.status === "paid") {
-    return conflict("Invoice is already paid — it cannot go back to sent", {
-      id: invoice.id,
-      status: invoice.status,
-    });
-  }
-  if (isDryRun(req)) {
-    const taskIds = invoice.lineItems
-      .filter((l) => l.sourceType === "task" && l.sourceId)
-      .map((l) => l.sourceId as string);
-    const expenseIds = invoice.lineItems
-      .filter((l) => l.sourceType === "expense" && l.sourceId)
-      .map((l) => l.sourceId as string);
-    return ok({
-      dryRun: true,
-      invoiceId: invoice.id,
-      invoiceNumber: invoice.invoiceNumber,
-      currentStatus: invoice.status,
-      wouldSetStatus: "sent",
-      wouldMarkBilled: { taskIds, expenseIds },
-    });
-  }
-  return withIdempotency(req, async () => {
-    await provider.markInvoiceSent(invoice);
-    const updated = await provider.getInvoice(params.id);
-    return ok(updated ? await withInvoiceLinks(updated) : updated);
+  return withBillingErrors(async () => {
+    await assertSendable(provider, invoice);
+    if (isDryRun(req)) {
+      const taskIds = invoice.lineItems
+        .filter((l) => l.sourceType === "task" && l.sourceId)
+        .map((l) => l.sourceId as string);
+      const expenseIds = invoice.lineItems
+        .filter((l) => l.sourceType === "expense" && l.sourceId)
+        .map((l) => l.sourceId as string);
+      return ok({
+        dryRun: true,
+        invoiceId: invoice.id,
+        invoiceNumber: invoice.invoiceNumber,
+        currentStatus: invoice.status,
+        wouldSetStatus: "sent",
+        wouldMarkBilled: { taskIds, expenseIds },
+      });
+    }
+    return withIdempotency(req, () => withBillingErrors(async () => {
+      await sendInvoice(provider, params.id);
+      const updated = await provider.getInvoice(params.id);
+      return ok(updated ? await withInvoiceLinks(updated) : updated);
+    }));
   });
 }
 

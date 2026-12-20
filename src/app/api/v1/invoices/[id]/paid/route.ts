@@ -5,6 +5,7 @@ import { requireApiOrSession } from "../../../_lib/sync-auth";
 import { notFound, ok } from "@/server/http";
 import { withIdempotency } from "../../../_lib/idempotency";
 import { conflict } from "../../../_lib/errors";
+import { withBillingErrors } from "../../_lib/billing-errors";
 import { isDryRun } from "../../../_lib/query";
 
 export const runtime = "nodejs";
@@ -39,11 +40,11 @@ async function POSTHandler(
       total: invoice.total,
     });
   }
-  return withIdempotency(req, async () => {
+  return withIdempotency(req, () => withBillingErrors(async () => {
     await provider.markInvoicePaid(params.id);
     const updated = await provider.getInvoice(params.id);
     return ok(updated ? await withInvoiceLinks(updated) : updated);
-  });
+  }));
 }
 
 export const POST = withApiRequestCache(POSTHandler);

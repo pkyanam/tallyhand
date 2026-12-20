@@ -3,6 +3,8 @@ import { getServerProvider } from "@/server/provider";
 import { requireApiOrSession } from "../_lib/sync-auth";
 import { badRequest, conflict, created, notFound, paginated, parsePagination } from "@/server/http";
 import { withIdempotency } from "../_lib/idempotency";
+import { withBillingErrors } from "../invoices/_lib/billing-errors";
+import { assertEntryCreatable } from "@/core/billing-workflows";
 import { expenseCreateSchema } from "@/server/validation";
 import {
   aliasedParam,
@@ -75,8 +77,10 @@ async function POSTHandler(req: Request) {
         return notFound(`client "${parsed.data.clientId}"`);
       }
     }
-    const expense = await provider.createExpense(parsed.data);
-    return created(expense);
+    return withBillingErrors(async () => {
+      await assertEntryCreatable(provider, "expense", parsed.data);
+      return created(await provider.createExpense(parsed.data));
+    });
   });
 }
 

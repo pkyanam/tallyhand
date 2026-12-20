@@ -5,6 +5,7 @@ vi.mock("@/server/provider", () => ({ getServerProvider: () => ({
   getClient: async () => ({ id: "fixture-client" }),
   getSettings: async () => ({ invoice: { paymentTermsDays: 30, defaultTaxRate: 10, defaultCurrency: "USD", defaultTaxRegion: "US", defaultPaymentMethod: "Direct Deposit" } }),
   assignNextInvoiceNumber: async () => "FIXTURE-1",
+  listInvoices: async () => [],
   createInvoice: async (input: unknown) => input,
 }) }));
 import { POST } from "./route";

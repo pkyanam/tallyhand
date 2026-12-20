@@ -1,22 +1,16 @@
-import { newId, newInvoicePublicToken } from "@/core/id";
+import { newInvoicePublicToken } from "@/core/id";
 import { advanceSchedule } from "@/core/recurring";
+import { computeDueDate, invoiceTotals } from "@/core/invoice";
+import { scheduleLineItems } from "@/core/schedule-lines";
 import {
-  buildUnbilledLineItems,
-  computeDueDate,
-  computeLineAmount,
-  invoiceTotals,
-} from "@/core/invoice";
-import {
-  clientRepo,
   expenseRepo,
-  invoiceRepo,
-  projectRepo,
+  getStorageProvider,
   recurringScheduleRepo,
   settingsRepo,
   taskRepo,
 } from "@/lib/db/repos";
-import { assignNextInvoiceNumber } from "@/lib/invoice-helpers";
-import type { Invoice, InvoiceLineItem } from "@/core/entities";
+import { createInvoiceDraft } from "@/lib/invoice-helpers";
+import type { Invoice } from "@/core/entities";
 import type { RecurringSchedule } from "@/core/recurring";
 
 export interface RecurringScheduleRunResult {
@@ -79,53 +73,19 @@ export async function runDueRecurringSchedules(
   return { generated, skipped };
 }
 
-function buildFixedLineItems(s: RecurringSchedule): InvoiceLineItem[] {
-  return s.lineItems
+/** Fixed lines that are blank or zero are template leftovers, not charges. */
+const withoutBlankLines = (s: RecurringSchedule): RecurringSchedule => ({
+  ...s,
+  lineItems: s.lineItems
     .filter((l) => l.description.trim().length > 0 && l.quantity > 0)
-    .map((l) => ({
-      id: newId("li"),
-      description: l.description.trim(),
-      quantity: l.quantity,
-      rate: l.rate,
-      amount: computeLineAmount(l.quantity, l.rate),
-      sourceType: "manual" as const,
-    }));
-}
-
-async function buildUnbilledForSchedule(
-  s: RecurringSchedule,
-): Promise<InvoiceLineItem[]> {
-  const [tasks, expenses, projects, clients] = await Promise.all([
-    taskRepo.listUnbilled(),
-    expenseRepo.list(),
-    projectRepo.list(),
-    clientRepo.list(true),
-  ]);
-  const projectsById = new Map(projects.map((p) => [p.id, p]));
-  const clientsById = new Map(clients.map((c) => [c.id, c]));
-
-  const inScope = (
-    projectId: string | undefined,
-    expenseClientId?: string,
-  ): boolean => {
-    if (s.projectId) return projectId === s.projectId;
-    if (projectId) return projectsById.get(projectId)?.clientId === s.clientId;
-    return expenseClientId === s.clientId;
-  };
-
-  const scopedTasks = tasks.filter((t) => inScope(t.projectId));
-  const scopedExpenses = expenses.filter(
-    (e) => !e.isBilled && inScope(e.projectId, e.clientId),
-  );
-  return buildUnbilledLineItems(scopedTasks, scopedExpenses, projectsById, clientsById);
-}
+    .map((l) => ({ ...l, description: l.description.trim() })),
+});
 
 async function generateInvoiceForSchedule(
   s: RecurringSchedule,
   nowMs: number,
 ): Promise<Invoice> {
-  const lineItems =
-    s.mode === "fixed" ? buildFixedLineItems(s) : await buildUnbilledForSchedule(s);
+  const lineItems = await scheduleLineItems(getStorageProvider(), withoutBlankLines(s));
   if (lineItems.length === 0) {
     throw new ScheduleSkip(
       s.mode === "fixed"
@@ -135,11 +95,9 @@ async function generateInvoiceForSchedule(
   }
 
   const settings = await settingsRepo.get();
-  const invoiceNumber = await assignNextInvoiceNumber();
   const { subtotal, total } = invoiceTotals(lineItems);
-  const invoice = await invoiceRepo.create({
+  const invoice = await createInvoiceDraft({
     clientId: s.clientId,
-    invoiceNumber,
     issueDate: nowMs,
     dueDate: computeDueDate(nowMs, settings.invoice.paymentTermsDays),
     status: "draft",
@@ -150,9 +108,8 @@ async function generateInvoiceForSchedule(
     publicToken: newInvoicePublicToken(),
   });
 
-  // Claim the source work so it can't be billed twice. (Drafts created by
-  // hand stay unclaimed until marked sent; auto-generated drafts claim
-  // immediately because the scheduler can't ask the user first.)
+  // The draft already holds this work. Marking it billed as well keeps it out
+  // of "unbilled" lists while the unattended draft waits for review.
   for (const li of lineItems) {
     if (!li.sourceId) continue;
     if (li.sourceType === "task") {

@@ -6,8 +6,8 @@ import { useRouter } from "next/navigation";
 import { useLiveQuery } from "@/lib/data/use-live-query";
 import {
   ArrowLeft,
-  BadgeCheck,
   CheckCheck,
+  PencilLine,
   Save,
   Send,
   Trash2,
@@ -27,6 +27,8 @@ import {
 import {
   markInvoicePaid,
   markInvoiceSent,
+  reviseInvoice,
+  saveInvoice,
 } from "@/lib/invoice-helpers";
 import type { Invoice, InvoiceStatus } from "@/lib/db/types";
 import { newInvoicePublicToken } from "@/lib/db/id";
@@ -152,7 +154,7 @@ export function EditInvoiceContent({
     setSaving(true);
     try {
       const publicToken = draft.publicToken ?? newInvoicePublicToken();
-      await invoiceRepo.update(draft.id, {
+      await saveInvoice(draft.id, {
         clientId: draft.clientId,
         invoiceNumber: draft.invoiceNumber,
         issueDate: draft.issueDate,
@@ -171,9 +173,26 @@ export function EditInvoiceContent({
         updatedAt: nextDraft.updatedAt,
       });
       showNotice("Saved.");
+    } catch (error) {
+      showNotice(error instanceof Error ? error.message : "Could not save this invoice.");
     } finally {
       setSaving(false);
     }
+  };
+
+  /** Run an invoice action; a refusal (409) is shown instead of thrown. */
+  const runAction = async (action: () => Promise<void>, done: string) => {
+    try {
+      await action();
+      showNotice(done);
+    } catch (error) {
+      showNotice(error instanceof Error ? error.message : "Could not update this invoice.");
+    }
+  };
+
+  const handleRevise = async () => {
+    if (!invoice || invoice.status !== "sent") return;
+    await runAction(() => reviseInvoice(invoice.id), `${invoice.invoiceNumber} is a draft again. Edit it, then mark it as sent.`);
   };
 
   const handleMarkSent = async () => {
@@ -183,15 +202,13 @@ export function EditInvoiceContent({
       showNotice("Save your changes before marking sent.");
       return;
     }
-    await markInvoiceSent(invoice);
-    showNotice(`${invoice.invoiceNumber} marked as sent.`);
+    await runAction(() => markInvoiceSent(invoice), `${invoice.invoiceNumber} marked as sent.`);
   };
 
   const handleMarkPaid = async () => {
     if (!invoice) return;
-    if (invoice.status === "paid") return;
-    await markInvoicePaid(invoice.id);
-    showNotice(`${invoice.invoiceNumber} marked as paid.`);
+    if (invoice.status !== "sent") return;
+    await runAction(() => markInvoicePaid(invoice.id), `${invoice.invoiceNumber} marked as paid.`);
   };
 
   const [deleteError, setDeleteError] = React.useState<string | null>(null);
@@ -255,7 +272,7 @@ export function EditInvoiceContent({
   }
 
   const client = clients.find((c) => c.id === invoice.clientId);
-  const readOnly = invoice.status === "paid";
+  const readOnly = invoice.status !== "draft";
 
   return (
     <>
@@ -293,19 +310,17 @@ export function EditInvoiceContent({
                 Mark as sent
               </Button>
             ) : null}
-            {invoice.status !== "paid" ? (
-              <Button
-                type="button"
-                variant="outline"
-                onClick={handleMarkPaid}
-              >
-                {invoice.status === "sent" ? (
+            {invoice.status === "sent" ? (
+              <>
+                <Button type="button" variant="outline" onClick={handleRevise}>
+                  <PencilLine className="mr-1 h-4 w-4" />
+                  Revise
+                </Button>
+                <Button type="button" variant="outline" onClick={handleMarkPaid}>
                   <CheckCheck className="mr-1 h-4 w-4" />
-                ) : (
-                  <BadgeCheck className="mr-1 h-4 w-4" />
-                )}
-                Mark as paid
-              </Button>
+                  Mark as paid
+                </Button>
+              </>
             ) : null}
             <Button
               type="button"
@@ -335,8 +350,9 @@ export function EditInvoiceContent({
       {readOnly ? (
         <Card className="mb-4 border-border bg-secondary">
           <CardContent className="p-4 text-sm">
-            This invoice is marked paid — editing is locked to preserve the
-            record. Delete and recreate if you need to change it.
+            {invoice.status === "paid"
+              ? "This invoice is paid and locked. Create a new invoice for any correction."
+              : "This invoice has been sent and is locked. Choose Revise to set it back to draft, make your changes, then mark it as sent again."}
           </CardContent>
         </Card>
       ) : null}
@@ -346,7 +362,7 @@ export function EditInvoiceContent({
         savedInvoice={invoice}
         client={clients.find((c) => c.id === draft.clientId) ?? null}
         settings={settings}
-        readOnly={readOnly}
+        readOnly={invoice.status === "paid"}
         dirty={dirty}
         cloudSharingEnabled={cloudSharingEnabled}
       />
