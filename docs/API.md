@@ -196,7 +196,9 @@ curl -s -X POST $BASE/expenses/bulk -H "$H" -H 'Content-Type: application/json' 
   `draft`), with no public link. `PATCH /invoices/{id}` does not advance `status` — use
   `POST /invoices/{id}/send` (draft → sent, marks sources billed) then
   `POST /invoices/{id}/paid` (sent → paid). Wrong transitions → 409. Sending
-  creates the public link unless `cloudLinkEnabled` is `false`; it emails no one.
+  creates the public link unless `cloudLinkEnabled` is `false` or an earlier link
+  was revoked; `PATCH {"cloudLinkEnabled":true}` creates a new one. Sending emails
+  no one.
 - **Sent and paid invoices are locked**: changing their contents → 409. To correct
   a sent invoice, revise it with `PATCH {"status":"draft"}` on its own, edit, then
   send again. Paid invoices never change.

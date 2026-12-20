@@ -70,6 +70,49 @@ describe("public links", () => {
     expect(await links()).toEqual([]);
   });
 
+  it("does not bring back a link the owner revoked, on a repeated send or after a revise", async () => {
+    const { clientId } = await seed();
+    const { data: inv } = await draft(clientId, []);
+    expect(((await api.send(inv.id)).data as unknown as Shared).shareUrl).toBeTruthy();
+    await provider.revokeShareLink((await links())[0].id); // what revoke_share_link does
+    const again = async () => (await api.send(inv.id)).data as unknown as Shared & { sharingWarning?: string };
+    expect(await again()).toMatchObject({ status: "sent", shareUrl: null, pdfUrl: null });
+    expect(await links()).toEqual([]);
+    await api.patchInvoice(inv.id, { status: "draft" });
+    const resent = await again();
+    expect(resent).toMatchObject({ status: "sent", shareUrl: null });
+    expect(resent.sharingWarning).toMatch(/cloudLinkEnabled/); // says how to share it again
+    expect(await links()).toEqual([]);
+    const shared = (await api.patchInvoice(inv.id, { cloudLinkEnabled: true })).data as unknown as Shared;
+    expect(shared.shareUrl).toMatch(/^https:/); // that step works
+    expect((await again()).shareUrl).toBe(shared.shareUrl);
+  });
+
+  it("does not bring back a link revoked while the invoice was still a draft", async () => {
+    const { clientId } = await seed();
+    const { data: inv } = await draft(clientId, []);
+    await api.patchInvoice(inv.id, { cloudLinkEnabled: true });
+    await provider.revokeShareLink((await links())[0].id);
+    expect((await api.send(inv.id)).data).toMatchObject({ status: "sent", shareUrl: null });
+    expect(await links()).toEqual([]);
+  });
+
+  it("creates none on a repeated send, only on the step from draft to sent", async () => {
+    const { clientId } = await seed();
+    const { data: inv } = await draft(clientId, []);
+    await provider.markInvoiceSent((await provider.getInvoice(inv.id))!); // sent before links were made on send
+    expect((await api.send(inv.id)).data).toMatchObject({ status: "sent", shareUrl: null });
+    expect(await links()).toEqual([]);
+  });
+
+  it("keeps the same link through a revise and a second send", async () => {
+    const { clientId } = await seed();
+    const { data: inv } = await draft(clientId, []);
+    const first = ((await api.send(inv.id)).data as unknown as Shared).shareUrl;
+    await api.patchInvoice(inv.id, { status: "draft" });
+    expect(((await api.send(inv.id)).data as unknown as Shared).shareUrl).toBe(first);
+  });
+
   it("creates none for a recurring draft until that draft is sent", async () => {
     const { clientId, projectId } = await seed();
     await seedTask(projectId);

@@ -127,17 +127,21 @@ export async function assertSendable(provider: StorageProvider, invoice: Invoice
   if (refs.length > 0) await assertAvailable(provider, refs, invoice.id, await provider.listInvoices());
 }
 
-/** Send a draft. Sending an invoice that is already sent changes nothing. */
-export function sendInvoice(provider: StorageProvider, id: ID): Promise<void> {
+/**
+ * Send a draft. Sending an invoice that is already sent changes nothing.
+ * Returns true only when this call moved it from draft to sent.
+ */
+export function sendInvoice(provider: StorageProvider, id: ID): Promise<boolean> {
   return exclusively(provider, async () => {
     const invoice = await provider.getInvoice(id);
     if (!invoice) throw Object.assign(new Error("invoice not found"), { status: 404 });
     await assertSendable(provider, invoice);
-    if (invoice.status !== "draft") return;
+    if (invoice.status !== "draft") return false;
     if (!invoice.publicToken && invoice.cloudLinkEnabled !== false) {
       await provider.updateInvoice(id, { publicToken: newInvoicePublicToken() });
     }
     await provider.markInvoiceSent(invoice);
+    return true;
   });
 }
 
