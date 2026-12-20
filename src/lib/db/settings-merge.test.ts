@@ -89,6 +89,10 @@ describe.each(BACKENDS)("settings on %s", (_name, open) => {
     let at = NOW + 10;
     for (const change of [{ amount: 8 }, { type: "flat" as const, amount: 30 }, { graceDays: 3 }, { recurring: "once" as const }, { maxTotal: 40 }, { maxTotal: null }])
       expect(await save(++at, { lateFee: change }), JSON.stringify(change)).toBe(at);
+    // The same number in another currency is another fee.
+    await save(++at, { lateFee: { type: "flat", amount: 30 } });
+    await provider.updateSettings({ invoice: { defaultCurrency: "EUR" } });
+    expect(await save(++at, { lateFee: { amount: 30, currency: "EUR" } })).toBe(at);
     // Nothing that fell due while reminders or fees were off is charged later.
     expect(await save(NOW + 30, { enabled: false })).toBe(at);
     expect(await save(NOW + 31, { enabled: true })).toBe(NOW + 31);
