@@ -23,7 +23,7 @@ import {
 } from "@/components/ui/select";
 import { invoiceRepo, settingsRepo } from "@/lib/db/repos";
 import { describeLateFee, firstOverdueRun, isOverdue, lateFeesOn, namesMoney, otherCurrencyNotice, planOverdue, type LateFeePolicy } from "@/core/dunning";
-import { lateFeeProblem, settingsRevision, workspaceCurrency } from "@/core/settings";
+import { lateFeeProblem, restoredNotice, settingsRevision, workspaceCurrency } from "@/core/settings";
 import type { SettingsPatch } from "@/core/storage";
 import type { Settings } from "@/lib/db/types";
 import { formatCurrency } from "@/lib/utils";
@@ -167,6 +167,7 @@ function LateFeeTerms({ settings }: { settings: Settings }) {
             ? "Late fees are paused. Your terms were saved before fees worked here, so none has been or will be charged. Check the terms below, then tick this box to start. Only fees that fall due after that are charged."
             : "Off. Check the terms below, then tick this box to start. Only fees that fall due after that are charged."}
       </p>
+      {restoredNotice(settings) && <p role="status" className="text-sm">{restoredNotice(settings)}</p>}
       {currencyNotice && <p role="status" className="text-sm">{currencyNotice}</p>}
       {unconfirmed && terms && (
         <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={() => edit({ amountIn: feeCurrency, maxTotalIn: feeCurrency })}>

@@ -938,9 +938,14 @@ describe("overdue runs across versions on convex", () => {
     expect(await w.invoice(id)).toMatchObject({ lateFeeApplications: before.lateFeeApplications, overdueNotifiedAt: before.overdueNotifiedAt, total: 125 });
     w.at(DUE + 50 * DAY);
     // Restoring turns late fees off: whoever restores turns them on again, seeing the terms.
-    expect(await w.run()).toMatchObject({ lateFeeStatus: "off", lateFees: [] });
+    expect(await w.run()).toMatchObject({ lateFeeStatus: "off", lateFees: [], notice: expect.stringMatching(/turned off when this workspace was restored from a backup/) });
+    expect((await w.readSettings()).restoredAt).toBe(DUE + 8 * DAY);
     // The amounts are still in the currency they were entered in, so it is kept.
     const { lateFee } = (await w.provider.getSettings()).dunning;
     expect([lateFee.enabled, lateFee.appliesFrom, lateFee.currency]).toEqual([false, undefined, "USD"]);
+    // Turning them on again ends that reason.
+    await w.settings({ dunning: { lateFee: { enabled: true } } });
+    expect((await w.readSettings()).restoredAt).toBeUndefined();
+    expect((await w.run()).notice).toBeUndefined();
   });
 });

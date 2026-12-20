@@ -132,7 +132,9 @@ function trackLateFeeTerms(before: Settings, after: Settings, patch: SettingsPat
       || LATE_FEE_TERMS.some((term) => (was[term] ?? undefined) !== lateFee[term]) || (namesMoney(lateFee) && was.currency !== lateFee.currency);
     lateFee.appliesFrom = changed ? now : was.appliesFrom;
   }
-  return { ...after, dunning: { ...after.dunning, lateFee } };
+  // Fees on again: a restore is no longer why they are off.
+  const { restoredAt, ...rest } = after;
+  return { ...(lateFeesOn(lateFee) ? rest : { ...rest, ...(restoredAt === undefined ? {} : { restoredAt }) }), dunning: { ...after.dunning, lateFee } } as Settings;
 }
 
 export const workspaceCurrency = (settings: Settings) => (settings.invoice.defaultCurrency || "USD").toUpperCase();
@@ -142,10 +144,18 @@ export const workspaceCurrency = (settings: Settings) => (settings.invoice.defau
  * them on again, seeing the terms. Off, not paused: a client that reads the
  * settings and writes them back then sends `enabled: false`.
  */
-export function pauseLateFees(settings: Settings): Settings {
+export function pauseLateFees(settings: Settings, now = Date.now()): Settings {
   const lateFee = { ...settings.dunning.lateFee, enabled: false };
   delete lateFee.appliesFrom; // `currency` stays: the amounts are still in it
-  return { ...settings, dunning: { ...settings.dunning, lateFee } };
+  // Say why they are off, if the restore is what turned them off.
+  const why = settings.dunning.lateFee.enabled ? { restoredAt: now } : {};
+  return { ...settings, ...why, dunning: { ...settings.dunning, lateFee } };
+}
+
+/** The sentence that says late fees are off because of a restore, or undefined. */
+export function restoredNotice(settings: Settings): string | undefined {
+  if (settings.restoredAt === undefined || settings.dunning.lateFee.enabled) return undefined;
+  return `Late fees were turned off when this workspace was restored from a backup on ${new Date(settings.restoredAt).toISOString().slice(0, 10)}. Check the terms, then turn them on again if you want them.`;
 }
 
 /** A settings change that is refused, with a message safe to show a customer. 409: the settings changed since they were read. */

@@ -171,6 +171,21 @@ describe("late fees in settings", () => {
     });
   });
 
+  it("says why late fees are off after a restore", () => {
+    render(<DunningCard settings={{ ...DEFAULT_SETTINGS, restoredAt: Date.UTC(2027, 0, 2), dunning: { ...DEFAULT_SETTINGS.dunning,
+      lateFee: { ...DEFAULT_SETTINGS.dunning.lateFee, enabled: false } } }} />);
+    expect(screen.getByText(/Late fees were turned off when this workspace was restored from a backup/)).toBeTruthy();
+  });
+
+  it("stops and says so when switching paused terms off fails, instead of sending the rest", async () => {
+    update.mockRejectedValueOnce(new Error("synthetic"));
+    page({ enabled: true });
+    fireEvent.click(box());
+    expect((await screen.findByRole("alert")).textContent).toMatch(/could not be saved/);
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(update).toHaveBeenCalledWith({ dunning: { lateFee: { enabled: false } } });
+  });
+
   it("says when a change could not be saved, and keeps what was typed", async () => {
     update.mockRejectedValue(new Error("synthetic"));
     page({ enabled: true, appliesFrom: 1, currency: "USD" });

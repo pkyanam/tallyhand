@@ -221,6 +221,11 @@ export interface Settings {
    * (see PluginSettingsSection): plugin name → field key → value.
    */
   pluginSettings?: Record<string, Record<string, string | number | boolean>>;
+  /**
+   * When a backup restore turned late fees off (ms epoch), set by the server so
+   * the page and the run can say why they are off. Cleared when fees are turned on.
+   */
+  restoredAt?: number;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
