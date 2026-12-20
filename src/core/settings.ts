@@ -224,7 +224,7 @@ async function revisionProblem(current: Settings, next: Settings, revision: stri
   const reminders = !starts && next.dunning.enabled && !current.dunning.enabled;
   if (!starts && !changes && !reminders) return undefined;
   const what = starts ? "turns late fees on" : changes ? "changes the terms of late fees that are on" : "turns reminders on while late fees are on, which starts charging them";
-  return `This change ${what}, so it must say which settings it is based on. Nothing was saved. Read the settings, then send this change again with "revision" set to the revision that read returned.`;
+  return `This change ${what}, so it must say which settings it is based on. Nothing was saved. Read the settings, then send this change again with "revision" set to the revision that read returned. Older local "tally mcp" servers and "tally onboarding" cannot send one: use the settings page, the hosted Tallyhand MCP, or "tally settings set --patch" with the revision from "tally settings show --json".`;
 }
 
 /**

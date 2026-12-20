@@ -396,6 +396,15 @@ describe.each(["convex", "sqlite"] as const)("overdue runs on %s", (kind) => {
         expect(await remindersOnThenRun(id)).toBe(150);
       });
 
+      it("names the ways that can send a revision, for clients whose own schema refuses it", async () => {
+        await w.fees(terms);
+        await remindersOff();
+        for (const patch of [{ dunning: { enabled: true } }, { dunning: { lateFee: { graceDays: 9 } } }]) {
+          const { message } = await w.rawPatchSettings(patch);
+          expect(message).toMatch(/settings page.*hosted Tallyhand MCP.*tally settings set/);
+        }
+      });
+
       it("needs a revision to turn reminders on while fees are on: that is when charging starts", async () => {
         await w.fees(terms);
         await remindersOff();
