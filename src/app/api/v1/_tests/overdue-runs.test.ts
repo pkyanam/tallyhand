@@ -236,6 +236,59 @@ describe.each(["convex", "sqlite"] as const)("overdue runs on %s", (kind) => {
     });
   });
 
+  describe("an invoice on which nothing is owed", () => {
+    const line = (amount: number) => ({ id: "li", description: "Free work", quantity: 1, rate: amount, amount, sourceType: "manual" as const });
+    /** Stored directly: the API refuses negative lines, but an imported or older record can have one. */
+    const owing = async (amount: number) => {
+      const id = await w.sent(100);
+      if (amount !== 100) {
+        const row = { ...(await w.invoice(id)), lineItems: [line(amount)], subtotal: amount, total: amount };
+        if (w.convex) await w.convex.run(async (ctx) => {
+          const doc = (await ctx.db.query("invoices").collect()).find((i) => i.id === id)!;
+          await ctx.db.patch(doc._id, { lineItems: row.lineItems, subtotal: amount, total: amount });
+        });
+        else (w.provider as unknown as { db: { prepare(sql: string): { run(...a: unknown[]): void } } }).db
+          .prepare("UPDATE invoices SET data = ? WHERE id = ?").run(JSON.stringify(row), id);
+      }
+      return id;
+    };
+
+    it.each([0, -40, 0.004])("gets no flat fee, percentage or reminder at a total of %d", async (amount) => {
+      for (const terms of [{ type: "flat", amount: 25 }, { type: "percent", amount: 10 }]) {
+        w.at(START);
+        await w.fees(terms);
+        const id = await owing(amount), before = await w.invoice(id);
+        w.at(feeDue(5) + DAY);
+        const report = await w.run({ invoiceIds: [id] });
+        expect(await w.invoice(id)).toEqual(before);
+        expect([report.reminders, report.lateFees, reasons(report, id)]).toEqual([[], [], ["nothing_owed"]]);
+      }
+    });
+
+    it.each([{ type: "flat", amount: 25 }, { type: "percent", amount: 10 }])("gets no new fee when all that is left is an earlier late fee ($type)", async (terms) => {
+      await w.fees({ ...terms, recurring: "monthly" });
+      const id = await w.sent(100);
+      w.at(feeDue(5)); await w.run();
+      // The customer waives the work but leaves the fee line.
+      const charged = await w.invoice(id), fee = charged.lineItems[1];
+      await w.provider.updateInvoice(id, { status: "draft" });
+      await w.provider.updateInvoice(id, { lineItems: [fee], subtotal: fee.amount, total: fee.amount });
+      await w.provider.markInvoiceSent(await w.invoice(id));
+      w.at(feeDue(5) + 31 * DAY);
+      expect(reasons(await w.run(), id)).toContain("nothing_owed");
+      expect(await total(id)).toBe(fee.amount);
+    });
+
+    it("gets no fee when a checkout settled it in full", async () => {
+      await w.fees();
+      const id = await w.sent(100);
+      await w.pay(await w.checkout(id));
+      w.at(feeDue(5) + DAY);
+      expect(reasons(await w.run({ invoiceIds: [id] }), id)).toEqual(["not_sent"]);
+      expect(await w.invoice(id)).toMatchObject({ status: "paid", total: 100 });
+    });
+  });
+
   describe("a default currency changed after late fees were turned on", () => {
     it("never charges the same number in the new currency", async () => {
       await w.settings({ invoice: { defaultCurrency: "INR" } });

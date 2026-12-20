@@ -97,7 +97,7 @@ export interface DunningReminder {
 export type OnlinePayment = "none" | "in_progress" | "recorded";
 
 export type OverdueSkipReason =
-  | "not_found" | "not_sent" | "not_overdue" | "reminders_off"
+  | "not_found" | "not_sent" | "not_overdue" | "reminders_off" | "nothing_owed"
   | "payment_recorded" | "payment_in_progress"
   | "before_first_run" | "grace_period" | "terms_not_confirmed" | "before_terms" | "before_last_change"
   | "already_charged" | "cap_reached" | "other_currency" | "month_missed"
@@ -225,7 +225,12 @@ function planLateFee(invoice: Invoice, policy: LateFeePolicy, now: number, works
     return skip("other_currency", `No late fee: your late-fee amounts are in ${termsCurrency} and this invoice is in ${currency}.`, {});
   }
 
-  let amount = roundFor(currency, policy.type === "flat" ? policy.amount : (totalBeforeLateFees(invoice) * policy.amount) / 100);
+  const owed = totalBeforeLateFees(invoice);
+  if (roundFor(currency, owed) <= 0) {
+    return skip("nothing_owed", "No late fee: nothing is owed on this invoice apart from earlier late fees.", {});
+  }
+
+  let amount = roundFor(currency, policy.type === "flat" ? policy.amount : (owed * policy.amount) / 100);
   if (policy.maxTotal !== undefined) {
     const left = roundFor(currency, policy.maxTotal - applied.reduce((sum, fee) => sum + fee.amount, 0));
     if (left <= 0) return skip("cap_reached", `No late fee: this invoice has reached your maximum of ${formatAmount(policy.maxTotal, currency)}.`, {});
@@ -260,6 +265,9 @@ export function planOverdue(invoice: Invoice, config: DunningConfig, ctx: Overdu
   if (!config.enabled) return skipInvoice("reminders_off", "Reminders are turned off in Settings.");
   if (invoice.status !== "sent") return skipInvoice("not_sent", `This invoice is ${invoice.status}. Only sent invoices get reminders or late fees.`);
   if (!isOverdue(invoice, now)) return skipInvoice("not_overdue", "This invoice is not overdue.");
+  if (roundFor((invoice.currency ?? ctx.currency).toUpperCase(), invoice.total) <= 0) {
+    return skipInvoice("nothing_owed", "Nothing is owed on this invoice, so it gets no reminder and no late fee.");
+  }
   if (ctx.payment === "recorded") {
     return skipInvoice("payment_recorded", "A payment is recorded for this invoice, so nothing was added. If it is settled, mark it paid.");
   }

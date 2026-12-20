@@ -207,6 +207,8 @@ show `lateFee.appliesFrom`.
   fee under those terms. Changing your default currency does not change this; to
   move, turn late fees off, check the amounts and turn them on again.
 - Invoices with a recorded payment or an open online checkout are left alone.
+- An invoice with nothing owed gets no reminder and no fee. If only earlier late
+  fees are left on it, it gets no new fee.
 - No fee is charged for a date before the invoice was last sent or changed.
 - Reminders that fell due before your first run are skipped, not recorded.
 
