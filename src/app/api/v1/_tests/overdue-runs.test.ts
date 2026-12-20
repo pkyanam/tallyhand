@@ -65,6 +65,8 @@ describe.each(["convex", "sqlite"] as const)("overdue runs on %s", (kind) => {
       w.at(feeDue(5) + 2 * DAY);
       const report = await w.run();
       expect(reasons(report, id)).toEqual(["payment_in_progress"]);
+      // It must not promise that this ends by itself: that takes news from the payment provider.
+      expect(report.invoices[0].skipped[0].message).toMatch(/Until it does, every run skips this invoice/);
       expect(await w.invoice(id)).toEqual(before);
       if (step === "prepare") return;
       await w.expire(attempt);

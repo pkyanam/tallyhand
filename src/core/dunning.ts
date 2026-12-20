@@ -298,7 +298,7 @@ export function planOverdue(invoice: Invoice, config: DunningConfig, ctx: Overdu
     return skipInvoice("payment_recorded", "A payment is recorded for this invoice, so nothing was added. If it is settled, mark it paid.");
   }
   if (ctx.payment === "in_progress") {
-    return skipInvoice("payment_in_progress", "Your client has an online payment open, so nothing was added. A later run will look again once it completes or expires.");
+    return skipInvoice("payment_in_progress", "An online payment was started for this invoice and Tallyhand has not heard that it was paid or has expired, so nothing was added. Until it does, every run skips this invoice. If your client has paid, mark it paid.");
   }
 
   const skipped: OverdueSkip[] = [];
