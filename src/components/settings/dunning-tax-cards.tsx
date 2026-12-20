@@ -23,7 +23,7 @@ import {
 } from "@/components/ui/select";
 import { invoiceRepo, settingsRepo } from "@/lib/db/repos";
 import { describeLateFee, firstOverdueRun, isOverdue, lateFeesOn, namesMoney, otherCurrencyNotice, planOverdue, type LateFeePolicy } from "@/core/dunning";
-import { lateFeeProblem, workspaceCurrency } from "@/core/settings";
+import { lateFeeProblem, settingsRevision, workspaceCurrency } from "@/core/settings";
 import type { SettingsPatch } from "@/core/storage";
 import type { Settings } from "@/lib/db/types";
 import { formatCurrency } from "@/lib/utils";
@@ -117,13 +117,20 @@ function LateFeeTerms({ settings }: { settings: Settings }) {
     ?? (unconfirmed ? `Late fees can be turned on once every amount is entered or confirmed in ${feeCurrency}.` : lateFeeProblem(settings, { dunning: { lateFee: turnOn } }));
 
   const edit = (change: LateFeeEdits) => { setFailed(null); setEdits((before) => ({ ...before, ...change })); };
-  const save = async (change: LateFeeChange) => {
+  /**
+   * Save a change based on the settings on screen (`based`), so that it is
+   * refused if they changed elsewhere since. Turning fees off is based on
+   * nothing: it must always work. Returns the saved settings, or null if refused.
+   */
+  const save = async (change: LateFeeChange, based: Settings | null = settings): Promise<Settings | null> => {
     setFailed(null);
     try {
-      await settingsRepo.update({ dunning: { lateFee: change } });
+      const next = await settingsRepo.update({ ...(based ? { revision: settingsRevision(based) } : {}), dunning: { lateFee: change } });
       setEdits({});
+      return next ?? based ?? settings;
     } catch {
       setFailed("This could not be saved, so nothing has changed. The settings may have been changed elsewhere: reload the page, check the terms and try again.");
+      return null;
     }
   };
   const disabled = !dunning.enabled;
@@ -136,11 +143,12 @@ function LateFeeTerms({ settings }: { settings: Settings }) {
           checked={feesOn}
           aria-describedby="latefee-status latefee-charge"
           onCheckedChange={(c) => {
-            if (c !== true) void save({ enabled: false });
+            if (c !== true) void save({ enabled: false }, null);
             // Paused terms are stored as on, and only a switch from off to on starts fees.
+            // If switching them off fails, stop there: the reason is shown.
             else void (async () => {
-              if (feesPaused) await Promise.resolve(settingsRepo.update({ dunning: { lateFee: { enabled: false } } })).catch(() => undefined);
-              await save(turnOn);
+              const based = feesPaused ? await save({ enabled: false }, null) : settings;
+              if (based) await save(turnOn, based);
             })();
           }}
           disabled={disabled || cannotTurnOn !== undefined}
@@ -261,8 +269,13 @@ export function DunningCard({ settings }: { settings: Settings }) {
   const dunning = settings.dunning;
   const invoices = useLiveQuery(() => invoiceRepo.list(), []);
 
-  const updateDunning = (patch: Partial<Settings["dunning"]>) =>
-    settingsRepo.update({ dunning: patch });
+  const [dunningFailed, setDunningFailed] = React.useState<string | null>(null);
+  // Turning reminders back on resumes late fees too, so that save says which settings it is based on.
+  const updateDunning = (patch: Partial<Settings["dunning"]>) => {
+    setDunningFailed(null);
+    return Promise.resolve(settingsRepo.update({ ...(patch.enabled === true ? { revision: settingsRevision(settings) } : {}), dunning: patch }))
+      .catch(() => setDunningFailed("This could not be saved, so nothing has changed. Reload the page and try again."));
+  };
   const currency = workspaceCurrency(settings);
 
   const preview = React.useMemo(() => {
@@ -306,6 +319,7 @@ export function DunningCard({ settings }: { settings: Settings }) {
             Enable dunning
           </Label>
         </div>
+        {dunningFailed && <p role="alert" className="text-sm text-destructive">{dunningFailed}</p>}
 
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="grid gap-1.5">

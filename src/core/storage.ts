@@ -53,6 +53,8 @@ type Optional<T, K extends keyof T> = Omit<T, K> & Partial<Pick<T, K>>;
  * the whole section. Both providers implement this merge semantic.
  */
 export type SettingsPatch = {
+  /** The revision a read returned. A save that names it is refused if the settings changed since (see mergeSettings). */
+  revision?: string;
   business?: Partial<Settings["business"]>;
   invoice?: Partial<Settings["invoice"]>;
   reckoning?: Partial<Settings["reckoning"]>;

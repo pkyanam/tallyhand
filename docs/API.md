@@ -236,10 +236,19 @@ worked on the hosted service stay paused until you do this. Settings then show
   before fees worked: `enabled` is true but there is no `appliesFrom`) are turned
   on by sending `enabled: false`, then `enabled: true`. A restored backup turns
   late fees off.
+- **Revisions.** `GET /settings` returns a `revision`, and so does every save.
+  Send it back as `"revision"` with a change to say which settings the change is
+  based on. If the settings changed since, the save is refused with 409
+  (`conflict`) and nothing is saved: read them again and decide again.
+  - A save **must** carry a current revision if it turns late fees on, turns
+    reminders back on while fees are set, or changes the terms of fees that are
+    being charged. Without one it gets a 409 that says so.
+  - Any other save works without a revision, as before. Turning fees off never
+    needs one.
 - **Reading settings and writing them back** works while fees are off or paused:
   unchanged amounts and `enabled` stay as they are, and nothing is turned on.
   While fees are on, leave out `appliesFrom`, or the request gets a 400. It is
-  still safest to send only the fields you change.
+  still safest to send only the fields you change, with the revision you read.
 - If a refusal asks for late-fee amounts in a currency, ask the customer for
   them. Do not resend the numbers you read unless the customer confirms them.
 

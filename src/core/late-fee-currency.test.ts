@@ -2,12 +2,13 @@
  * Random sequences of saves, restores and read-then-write-backs. Two properties,
  * checked against what was sent, not against how the server decides:
  * - no fee is charged in a currency its number was never chosen in;
- * - writing back what a read returned, to change something else, never turns fees on.
+ * - writing back what a read returned, to change something else, never turns fees on;
+ * - a save based on a read that is no longer current never turns fees on.
  */
 import { expect, it } from "vitest";
 import { lateFeesOn, type LateFeePolicy } from "./dunning";
 import { DEFAULT_SETTINGS, type Settings } from "./entities";
-import { mergeSettings, pauseLateFees, workspaceCurrency } from "./settings";
+import { mergeSettings, pauseLateFees, settingsRevision, workspaceCurrency } from "./settings";
 import type { SettingsPatch } from "./storage";
 
 /** Small repeatable generator, so a failure can be run again. */
@@ -37,17 +38,25 @@ it("never charges an amount in a currency nobody chose it in, nor starts fees no
     let settings = starts(rnd);
     // Numbers stored by an earlier version were chosen in no currency anyone recorded.
     const chosen: Chosen = {}, saves: unknown[] = [settings.dunning.lateFee];
+    // Every state so far, as a client could have read it: the settings and their revision.
+    const reads: Array<{ settings: Settings; revision: string }> = [];
     for (let step = 0; step < 9; step++) {
+      reads.push({ settings, revision: settingsRevision(settings) });
       const was = settings.dunning.lateFee, kind = rnd(6);
+      // Which read this save is based on: usually the current one, sometimes an older one.
+      const read = rnd(4) ? reads[reads.length - 1] : reads[rnd(reads.length)];
+      const stale = read.revision !== reads[reads.length - 1].revision;
+      // Whether the client sends the revision it read.
+      const revision = rnd(5) ? { revision: read.revision } : {};
       if (kind === 0) { // a backup restored
         settings = pauseLateFees(settings); saves.push("restore"); restores++;
         continue;
       }
       let patch: SettingsPatch, writeBack = false;
       if (kind === 1) { // a script reads the settings and writes the group back, to change the reminder days
-        const lateFee = { ...was } as Record<string, unknown>;
+        const lateFee = { ...read.settings.dunning.lateFee } as Record<string, unknown>;
         delete lateFee.appliesFrom; // the API refuses it
-        patch = { dunning: { ...settings.dunning, lateFee, reminderDays: [rnd(20) + 1] } as SettingsPatch["dunning"] };
+        patch = { ...revision, dunning: { ...read.settings.dunning, lateFee, reminderDays: [rnd(20) + 1] } as SettingsPatch["dunning"] };
         writeBack = true; writeBacks++;
       } else {
         const lateFee: NonNullable<NonNullable<SettingsPatch["dunning"]>["lateFee"]> = {
@@ -55,7 +64,7 @@ it("never charges an amount in a currency nobody chose it in, nor starts fees no
           ...(rnd(2) ? { amount: pick([5, 20, 40, was.amount]) } : {}), ...(rnd(4) ? {} : { maxTotal: pick([null, 30, 50, was.maxTotal ?? null]) }),
           ...(rnd(3) ? {} : { currency: pick(["USD", "INR", "EUR"]) }), ...(rnd(4) ? {} : { graceDays: rnd(9) }),
         };
-        patch = { dunning: { lateFee }, ...(rnd(3) ? {} : { invoice: { defaultCurrency: pick(["USD", "INR", "EUR"]) } }) };
+        patch = { ...revision, dunning: { lateFee }, ...(rnd(3) ? {} : { invoice: { defaultCurrency: pick(["USD", "INR", "EUR"]) } }) };
       }
       const lateFee = patch.dunning?.lateFee ?? {};
       let next;
@@ -63,12 +72,18 @@ it("never charges an amount in a currency nobody chose it in, nor starts fees no
       catch (error) {
         // Turning fees off, and terms that are not money, can always be saved.
         const fields = Object.keys(lateFee);
-        expect(!writeBack && (fields.every((f) => f === "graceDays") || (lateFee.enabled === false && fields.length === 1)), `${error}`).toBe(false);
+        // ...unless the client named a revision that is no longer current, or changed
+        // the grace days of fees being charged without saying which read it was based on.
+        const charging = lateFeesOn(was) && settings.dunning.enabled;
+        const graceOnly = fields.every((f) => f === "graceDays") && !(charging && !("revision" in revision));
+        expect(!writeBack && !(stale && "revision" in revision) && (graceOnly || (lateFee.enabled === false && fields.length === 1)), `${error}`).toBe(false);
         continue;
       }
       saves.push(patch);
       const terms = next.dunning.lateFee;
-      if (writeBack) expect(lateFeesOn(terms) && !lateFeesOn(was), `write-back turned fees on: ${JSON.stringify(saves)}`).toBe(false);
+      const started = lateFeesOn(terms) && next.dunning.enabled && !(lateFeesOn(was) && settings.dunning.enabled);
+      if (writeBack) expect(started && !lateFeesOn(was), `write-back turned fees on: ${JSON.stringify(saves)}`).toBe(false);
+      if (stale) expect(started, `a save based on an old read turned fees on: ${JSON.stringify(saves)}`).toBe(false);
       for (const key of KEYS) {
         if (!names(terms, key)) delete chosen[key];
         else if (!names(was, key) || was[key] !== terms[key]) chosen[key] = new Set([lateFee.currency ?? workspaceCurrency(next)]);

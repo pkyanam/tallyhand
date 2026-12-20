@@ -5,7 +5,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { settlePlan } from "@/core/dunning";
 import { DEFAULT_SETTINGS, type Invoice, type Settings } from "@/core/entities";
-import { mergeSettings } from "@/core/settings";
+import { mergeSettings, settingsRevision } from "@/core/settings";
 import type { SettingsPatch } from "@/core/storage";
 
 const update = vi.hoisted(() => vi.fn());
@@ -39,7 +39,7 @@ describe("late fees in settings", () => {
     expect(screen.getByText("If you turn late fees on: Overdue invoices are charged 1.5% of the invoice total, every 30 days, after 30 grace days, with no maximum.")).toBeTruthy();
     fireEvent.click(box());
     // Paused terms are stored as on: the page switches them off, then on.
-    await waitFor(() => expect(update.mock.calls).toEqual([[{ dunning: { lateFee: { enabled: false } } }], [{ dunning: { lateFee: { enabled: true, ...DEFAULT_TERMS } } }]]));
+    await waitFor(() => expect(update.mock.calls).toEqual([[{ dunning: { lateFee: { enabled: false } } }], [{ revision: expect.any(String), dunning: { lateFee: { enabled: true, ...DEFAULT_TERMS } } }]]));
   });
 
   it("shows since when fees apply, and turns them off", () => {
@@ -64,7 +64,7 @@ describe("late fees in settings", () => {
     expect(screen.getByText("If you save: Overdue invoices are charged 5% of the invoice total, once, after 5 grace days, with no maximum.")).toBeTruthy();
     expect(update).not.toHaveBeenCalled();
     fireEvent.click(saveButton()!);
-    await waitFor(() => expect(update).toHaveBeenCalledWith({ dunning: { lateFee: { type: "percent", amount: 5 } } }));
+    await waitFor(() => expect(update).toHaveBeenCalledWith({ revision: expect.any(String), dunning: { lateFee: { type: "percent", amount: 5 } } }));
   });
 
   it("restores the stored number when the type is put back, or on Cancel", async () => {
@@ -83,7 +83,7 @@ describe("late fees in settings", () => {
     page({ enabled: true, appliesFrom: 1, currency: "USD", maxTotal: 50 });
     type(/Maximum total fees/, "");
     fireEvent.click(saveButton()!);
-    await waitFor(() => expect(update).toHaveBeenCalledWith({ dunning: { lateFee: { maxTotal: null } } }));
+    await waitFor(() => expect(update).toHaveBeenCalledWith({ revision: expect.any(String), dunning: { lateFee: { maxTotal: null } } }));
   });
 
   it("shows amounts in the currency they were turned on in, and says so when the default has changed", () => {
@@ -116,13 +116,14 @@ describe("late fees in settings", () => {
       update.mockImplementation(async (patch: SettingsPatch) => {
         state.settings = mergeSettings(state.settings, patch, Date.UTC(2027, 0, 1));
         view.rerender(<DunningCard settings={state.settings} />);
+        return state.settings;
       });
       const dueDate = Date.UTC(2027, 1, 1);
       const invoice: Invoice = { id: "i", clientId: "c", invoiceNumber: "S", status: "sent", issueDate: dueDate, dueDate, createdAt: 1, updatedAt: 1, currency: "USD", subtotal: 150, total: 150, lineItems: [] };
       return {
         total: () => settlePlan(invoice, state.settings, { now: dueDate + 8 * DAY, firstRunAt: 0, payment: "none" }).invoice.total,
         lateFee: () => state.settings.dunning.lateFee,
-        agent: (change: object) => act(() => update({ dunning: { lateFee: change } })),
+        agent: (change: object) => act(async () => { await update({ revision: settingsRevision(state.settings), dunning: { lateFee: change } }); }),
       };
     };
     const confirm = () => screen.queryByRole("button", { name: "Use these amounts in USD" });
@@ -147,7 +148,7 @@ describe("late fees in settings", () => {
       type(/Grace period/, "4");
       fireEvent.click(saveButton()!);
       await waitFor(() => expect(workspace.lateFee().graceDays).toBe(4));
-      expect(update).toHaveBeenCalledWith({ dunning: { lateFee: { graceDays: 4 } } });
+      expect(update).toHaveBeenCalledWith({ revision: expect.any(String), dunning: { lateFee: { graceDays: 4 } } });
       expect([workspace.lateFee().currency, disabled(), confirm() !== null]).toEqual([(stored as { currency?: string }).currency, true, true]);
       await expect(workspace.agent({ enabled: true })).rejects.toThrow();
       expect(workspace.total()).toBe(150);
@@ -185,7 +186,7 @@ describe("late fees in settings", () => {
     // It does not stop the other terms from being saved.
     type(/Grace period/, "4");
     fireEvent.click(saveButton()!);
-    expect(update).toHaveBeenCalledWith({ dunning: { lateFee: { graceDays: 4 } } });
+    expect(update).toHaveBeenCalledWith({ revision: expect.any(String), dunning: { lateFee: { graceDays: 4 } } });
   });
 
   it("previews what a run would do, with the reason for what it would skip", () => {

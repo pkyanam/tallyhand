@@ -279,6 +279,53 @@ describe.each(["convex", "sqlite"] as const)("overdue runs on %s", (kind) => {
     });
   });
 
+  describe("a save based on settings read before they changed", () => {
+    type Read = Awaited<ReturnType<typeof w.readSettings>> & { revision?: string };
+    const writeBack = (read: Read, withRevision: boolean) => {
+      const lateFee = { ...read.dunning.lateFee };
+      delete lateFee.appliesFrom;
+      return w.rawPatchSettings({ dunning: { ...read.dunning, lateFee, reminderDays: [10] }, ...(withRevision ? { revision: read.revision } : {}) });
+    };
+
+    it.each([["turned off", false], ["restored", true]] as const)("does not turn fees back on when the customer %s them in between", async (_how, restore) => {
+      await w.fees({ type: "percent", amount: 10 });
+      const id = await w.sent(150);
+      const read = await w.readSettings() as Read;
+      expect(read.revision).toMatch(/^[0-9a-f]{16}$/);
+      if (restore && w.convex) await w.restore(); else await w.settings({ dunning: { lateFee: { enabled: false } } });
+      // Without the revision it read: a save that would start fees must carry one.
+      expect(await writeBack(read, false)).toMatchObject({ status: 409, message: expect.stringMatching(/turns late fees on.*revision/i) });
+      // With it: the settings changed since.
+      expect(await writeBack(read, true)).toMatchObject({ status: 409, message: expect.stringMatching(/changed since you read them.*read them again/i) });
+      // A fresh read written back keeps them off, and needs no revision.
+      expect((await writeBack(await w.readSettings() as Read, false)).status).toBe(200);
+      w.at(feeDue(5) + DAY);
+      expect((await w.run()).lateFees).toEqual([]);
+      expect(await total(id)).toBe(150);
+    });
+
+    it("needs a fresh revision to change terms that are charging, and none for anything else", async () => {
+      await w.fees({ amount: 25, recurring: "monthly" });
+      const read = await w.readSettings() as Read;
+      expect((await w.rawPatchSettings({ dunning: { lateFee: { amount: 30 } } })).status).toBe(409);
+      expect((await w.rawPatchSettings({ dunning: { reminderDays: [3] }, tax: { setAsidePercent: 0.2 } })).status).toBe(200);
+      // That save changed the settings, so the earlier read is stale now.
+      expect((await w.patchSettings({ dunning: { lateFee: { amount: 30 } }, revision: read.revision })).status).toBe(409);
+      const fresh = await w.readSettings() as Read;
+      const saved = await w.patchSettings({ dunning: { lateFee: { amount: 30 } }, revision: fresh.revision });
+      expect(saved.status).toBe(200);
+      expect((await w.readSettings() as Read).dunning.lateFee.amount).toBe(30);
+      // Turning fees off never needs one.
+      expect((await w.rawPatchSettings({ dunning: { lateFee: { enabled: false } } })).status).toBe(200);
+    });
+
+    it("turns fees on with the revision of a fresh read, and says so in the reply", async () => {
+      const read = await w.readSettings() as Read;
+      const on = await w.call2settings({ dunning: { lateFee: { enabled: true, type: "flat", amount: 25, currency: "USD" } }, revision: read.revision });
+      expect(on).toMatchObject({ status: 200, data: { revision: expect.not.stringMatching(read.revision!), warnings: [expect.stringMatching(/^Saving this turns late fees on/)] } });
+    });
+  });
+
   describe("late fees saved before this release, which are paused", () => {
     /** As stored by earlier versions: fees on, nothing saying since when or in which currency. */
     const paused = async (terms: object) => {

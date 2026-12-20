@@ -4,7 +4,8 @@ import { requireApiOrSession } from "../_lib/sync-auth";
 import { badRequest, ok, json } from "@/server/http";
 import { withIdempotency } from "../_lib/idempotency";
 import { settingsPatchSchema } from "@/server/validation";
-import { lateFeeProblem, lateFeeWarnings } from "@/core/settings";
+import { lateFeeWarnings, settingsChangeProblem, settingsRevision } from "@/core/settings";
+import type { Settings } from "@/core/entities";
 import { isDryRun } from "../_lib/query";
 
 export const runtime = "nodejs";
@@ -17,7 +18,8 @@ async function GETHandler(req: Request) {
   const authenticated = performance.now();
   try {
     const settings = await getServerProvider().getSettings();
-    const response = ok(settings);
+    // The revision lets a later save say which settings it was based on.
+    const response = ok({ ...settings, revision: settingsRevision(settings) });
     response.headers.set("Cache-Control", "private, no-store");
     response.headers.set("Server-Timing", `auth;dur=${(authenticated - started).toFixed(1)}, storage;dur=${(performance.now() - authenticated).toFixed(1)}, app;dur=${(performance.now() - started).toFixed(1)}`);
     return response;
@@ -35,16 +37,29 @@ async function PATCHHandler(req: Request) {
   const body: unknown = await req.clone().json().catch(() => null);
   const parsed = settingsPatchSchema.safeParse(body);
   if (!parsed.success) return badRequest("Invalid settings patch", parsed.error.issues);
-  let warnings: string[] = [];
-  if (parsed.data.dunning) {
-    // Storage refuses this too, but its message does not reach the caller from Convex.
-    const current = await getServerProvider().getSettings();
-    const problem = lateFeeProblem(current, parsed.data);
-    if (problem) return badRequest(`${problem} Nothing was changed.`);
-    warnings = lateFeeWarnings(current, parsed.data);
-  }
+  // Storage refuses the same, but its message does not reach the caller from Convex.
+  const current = await getServerProvider().getSettings();
+  const problem = settingsChangeProblem(current, parsed.data);
+  if (problem) return refused(problem);
+  const warnings = lateFeeWarnings(current, parsed.data);
   if (isDryRun(req)) return ok({ dryRun: true, valid: true, patch: parsed.data, warnings });
-  return withIdempotency(req, async () => ok(await getServerProvider().updateSettings(parsed.data)));
+  return withIdempotency(req, async () => {
+    let settings: Settings;
+    try { settings = await getServerProvider().updateSettings(parsed.data); }
+    catch (error) {
+      // Changed by someone else between the check above and the save.
+      if ((error as { status?: number }).status === 409) return refused({ status: 409, message: "These settings changed while this was being saved. Nothing was saved. Read them again and send the change with the new revision." });
+      throw error;
+    }
+    // What the save did, and anything it did not do that the caller may expect.
+    return ok({ ...settings, revision: settingsRevision(settings), ...(warnings.length > 0 ? { warnings } : {}) });
+  });
+}
+
+function refused({ status, message }: { status: 400 | 409; message: string }) {
+  return status === 409
+    ? json({ error: { code: "conflict", message } }, 409)
+    : badRequest(`${message} Nothing was changed.`);
 }
 
 export const GET = withApiRequestCache(GETHandler);

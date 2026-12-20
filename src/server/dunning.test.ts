@@ -6,6 +6,11 @@ import type { Invoice } from "@/core/entities";
 import type { StorageProvider } from "@/core/storage";
 import { BACKENDS } from "@/lib/db/every-backend";
 import { pluginRegistry, type Plugin } from "@/plugins";
+import { settingsRevision } from "@/core/settings";
+import type { StorageProvider as SavingProvider } from "@/core/storage";
+/** A save based on a fresh read, as every careful client makes it. */
+const fresh = async (provider: SavingProvider, patch: Parameters<SavingProvider["updateSettings"]>[0]) =>
+  provider.updateSettings({ ...patch, revision: settingsRevision(await provider.getSettings()) });
 import { runDunning } from "./dunning";
 
 const DAY = 86_400_000;
@@ -34,7 +39,7 @@ const opened = async (name: string) => BACKENDS.find(([n]) => n === name)![1]();
 describe.each(["sqlite", "convex"])("runDunning on %s", (name) => {
   it("does nothing when reminders are turned off", async () => {
     const provider = await opened(name), id = await sent(provider, "S-1");
-    await provider.updateSettings({ dunning: { enabled: false } });
+    await fresh(provider, { dunning: { enabled: false } });
     expect(await run(provider, { now: NOW })).toMatchObject({ enabled: false, reminders: [], invoices: [], notice: expect.stringContaining("turned off") });
     expect((await provider.getInvoice(id))?.overdueNotifiedAt).toBeUndefined();
   });
@@ -61,7 +66,7 @@ describe.each(["sqlite", "convex"])("runDunning on %s", (name) => {
 describe.each(["postgres", "neon"])("runDunning on %s, which cannot keep the history", (name) => {
   it("lists what is due every time, records nothing and never charges", async () => {
     const provider = await opened(name), id = await sent(provider, "S-1"), before = await provider.getInvoice(id);
-    await provider.updateSettings({ dunning: { lateFee: { enabled: true, type: "flat", amount: 25, graceDays: 1 } } });
+    await fresh(provider, { dunning: { lateFee: { enabled: true, type: "flat", amount: 25, graceDays: 1 } } });
     for (let i = 0; i < 2; i++) {
       const report = await run(provider, { now: NOW });
       expect(report).toMatchObject({ lateFees: [], reminders: [{ reminderDay: 7 }],

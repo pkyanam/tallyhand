@@ -1218,11 +1218,12 @@ export const OPENAPI_V1 = {
       get: {
         tags: ["settings"],
         summary: "Get server settings",
-        responses: { "200": { description: "Settings" } },
+        responses: { "200": { description: "Settings, with `revision`: send it back with a change to say which settings it is based on" } },
       },
       patch: {
         tags: ["settings"],
         summary: "Update server settings",
+        description: "Nested objects merge key-wise. Send the `revision` a read returned: a save naming a revision is refused with 409 if the settings changed since. A save that turns late fees on, turns reminders back on while fees are set, or changes the terms of fees being charged must name a current revision. The reply holds the saved settings, their new `revision`, and `warnings` when the save did less than it may seem to.",
         parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/DryRun" }],
         requestBody: {
           required: true,

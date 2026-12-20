@@ -2,13 +2,18 @@ import { DEFAULT_SETTINGS, type Settings } from "@/core/entities";
 import { describeLateFee, lateFeesOn, MAX_LATE_FEE_PERCENT, namesMoney, type LateFeePolicy } from "@/core/dunning";
 import type { SettingsPatch } from "@/core/storage";
 
+/** Fields a reply may carry beside the settings; never part of them. */
+const REPLY_ONLY = new Set(["revision", "warnings"]);
+
 /** Deep-merge persisted settings with defaults so new fields survive migrations. */
 export function normalizeSettings(raw: Settings): Settings {
   const normalizedTheme = raw.appearance?.theme === "dark" ? "dark" : "light";
 
+  // A client may have stored a reply whole: its reply-only fields are not settings.
+  const stored = Object.fromEntries(Object.entries(raw).filter(([key]) => !REPLY_ONLY.has(key))) as unknown as Settings;
   return {
     ...DEFAULT_SETTINGS,
-    ...raw,
+    ...stored,
     id: "singleton",
     business: { ...DEFAULT_SETTINGS.business, ...raw.business, billingEmails: Array.isArray(raw.business?.billingEmails) ? raw.business.billingEmails : [] },
     invoice: { ...DEFAULT_SETTINGS.invoice, ...raw.invoice },
@@ -143,9 +148,61 @@ export function pauseLateFees(settings: Settings): Settings {
   return { ...settings, dunning: { ...settings.dunning, lateFee } };
 }
 
-/** A settings change that is refused, with a message safe to show a customer. */
+/** A settings change that is refused, with a message safe to show a customer. 409: the settings changed since they were read. */
 export class SettingsRuleError extends Error {
-  readonly status = 400;
+  constructor(message: string, readonly status: 400 | 409 = 400) {
+    super(message);
+  }
+}
+
+/** Key order does not matter; the content does. */
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (value && typeof value === "object") {
+    return `{${Object.entries(value).filter(([, v]) => v !== undefined).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([k, v]) => `${JSON.stringify(k)}:${canonical(v)}`).join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
+/**
+ * The revision of a set of settings: a fingerprint of their content, the same
+ * in the browser, the app and Convex, so nothing extra is stored. A read returns
+ * it; a save that sends it back is refused if the settings changed since.
+ */
+export function settingsRevision(settings: Settings): string {
+  const content = Object.fromEntries(Object.entries(normalizeSettings(settings)).filter(([key]) => !REPLY_ONLY.has(key)));
+  const text = canonical(content);
+  // Two 32-bit FNV-1a lanes: not security, only "has this changed".
+  let a = 0x811c9dc5, b = 0x01000193 ^ text.length;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    a = Math.imul(a ^ c, 0x01000193) >>> 0;
+    b = Math.imul(b ^ c, 0x01000193 ^ 0x5bd1e995) >>> 0;
+  }
+  return a.toString(16).padStart(8, "0") + b.toString(16).padStart(8, "0");
+}
+
+/** Charging late fees, as a run would: reminders on and fees started. */
+const charging = (settings: Settings) => settings.dunning.enabled && lateFeesOn(settings.dunning.lateFee);
+const FEE_TERMS = ["type", "amount", "graceDays", "recurring", "maxTotal", "currency"] as const;
+
+/**
+ * Why a save must be refused for its revision, or undefined. A save that names
+ * a revision is refused when the settings have changed since. One that names
+ * none still works, unless it starts charging late fees or changes terms that
+ * are charging: those need a fresh read, because a client writing back what it
+ * read earlier would otherwise undo what the customer did since.
+ */
+function revisionProblem(current: Settings, next: Settings, revision: string | undefined): string | undefined {
+  if (revision !== undefined && revision !== settingsRevision(current)) {
+    return "These settings changed since you read them. Nothing was saved. Read them again, check the late-fee terms with the customer if they matter, and send the change with the new revision.";
+  }
+  if (revision !== undefined || !charging(next)) return undefined;
+  const starts = !charging(current);
+  const changes = !starts && FEE_TERMS.some((term) => (current.dunning.lateFee[term] ?? undefined) !== (next.dunning.lateFee[term] ?? undefined));
+  if (!starts && !changes) return undefined;
+  return `This change ${starts ? "turns late fees on" : "changes late fees that are being charged"}, so it must say which settings it is based on. Nothing was saved. Read the settings, then send this change again with "revision" set to the revision that read returned.`;
 }
 
 /**
@@ -186,14 +243,27 @@ export function lateFeeProblem(current: Settings, patch: SettingsPatch): string 
  * that changing one setting cannot reset its neighbours on some of them.
  * Throws `SettingsRuleError` for a change that must not be stored.
  */
-export function mergeSettings(current: Settings, patch: SettingsPatch, now = Date.now()): Settings {
+export function mergeSettings(current: Settings, given: SettingsPatch, now = Date.now()): Settings {
+  const { revision, ...patch } = given;
   const problem = lateFeeProblem(current, patch);
   if (problem) throw new SettingsRuleError(problem);
   const merged = normalizeSettings({
     ...(mergeGroup(current as unknown as Group, patch as Group) as unknown as Settings),
     id: "singleton",
   });
-  return trackLateFeeTerms(current, merged, patch, now);
+  const next = trackLateFeeTerms(current, merged, patch, now);
+  const stale = revisionProblem(current, next, revision);
+  if (stale) throw new SettingsRuleError(stale, 409);
+  return next;
+}
+
+/** Whether a settings change would be refused, without saving it: the refusal, or undefined. */
+export function settingsChangeProblem(current: Settings, patch: SettingsPatch): { status: 400 | 409; message: string } | undefined {
+  try { mergeSettings(current, patch); return undefined; }
+  catch (error) {
+    if (error instanceof SettingsRuleError) return { status: error.status, message: error.message };
+    throw error;
+  }
 }
 
 /** What a preview of a settings change must point out: that clients will be charged, and how much. */

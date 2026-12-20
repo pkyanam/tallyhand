@@ -2,6 +2,7 @@ import { beforeEach, afterEach, describe, expect, it } from "vitest";
 import { GET, POST } from "./route";
 import { makeRequest, setupApiEnv, teardownApiEnv } from "../_tests/helpers";
 import { getServerProvider } from "@/server/provider";
+import { settingsRevision } from "@/core/settings";
 
 describe("agent onboarding", () => {
   let db: string;
@@ -36,7 +37,13 @@ describe("agent onboarding", () => {
     };
     for (const dryRun of [true, false])
       expect(await setup({ type: "flat" }, dryRun)).toMatchObject({ status: 400, body: { error: { message: expect.stringMatching(/Send the new amount together with the type\. Nothing was changed\./) } } });
-    const { body } = await setup({ enabled: true, type: "flat", amount: 25, currency: "USD" }, true);
+    // Turning fees on says which settings it is based on.
+    const revision = settingsRevision(await getServerProvider().getSettings());
+    expect((await setup({ enabled: true, type: "flat", amount: 25, currency: "USD" }, true)).status).toBe(409);
+    const { body } = await (async () => {
+      const res = await POST(makeRequest("/api/v1/onboarding", { method: "POST", body: JSON.stringify({ settings: { revision, dunning: { lateFee: { enabled: true, type: "flat", amount: 25, currency: "USD" } } }, dryRun: true }) }));
+      return { body: await res.json() };
+    })();
     expect(body.data.warnings).toEqual([expect.stringMatching(/^Saving this turns late fees on\..*\$25\.00/)]);
   });
   it("rejects invalid input, unknown intent, and missing credentials", async () => {

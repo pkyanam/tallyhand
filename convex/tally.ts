@@ -768,7 +768,7 @@ export const settingsUpdate = mutationGeneric({
     try { next = mergeSettings(current, args.patch ?? {}); }
     catch (error) {
       if (!(error instanceof SettingsRuleError)) throw error;
-      throw new ConvexError({ code: "BAD_REQUEST", message: error.message });
+      throw new ConvexError({ code: error.status === 409 ? "CONFLICT" : "BAD_REQUEST", message: error.message });
     }
     if (existing) await ctx.db.patch(existing._id, { data: next });
     else await ctx.db.insert("settings", { userId, data: next });

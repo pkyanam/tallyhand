@@ -4,6 +4,11 @@ import "fake-indexeddb/auto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Settings } from "@/core/entities";
 import type { SettingsPatch } from "@/core/storage";
+import { settingsRevision } from "@/core/settings";
+import type { StorageProvider as SavingProvider } from "@/core/storage";
+/** A save based on a fresh read, as every careful client makes it. */
+const fresh = async (provider: SavingProvider, patch: Parameters<SavingProvider["updateSettings"]>[0]) =>
+  provider.updateSettings({ ...patch, revision: settingsRevision(await provider.getSettings()) });
 import { BACKENDS } from "./every-backend";
 
 /** When the late-fee terms were saved. The server adds it; a patch cannot. */
@@ -48,7 +53,7 @@ afterEach(() => { vi.useRealTimers(); });
 describe.each(BACKENDS)("settings on %s", (_name, open) => {
   it("changes one field at a time and leaves its neighbours alone", async () => {
     const provider = await open();
-    expect(await provider.updateSettings(patch)).toEqual(SAVED);
+    expect(await fresh(provider, patch)).toEqual(SAVED);
     const paths = fields(patch as unknown as Tree);
     expect(new Set(paths.map(([group]) => group))).toEqual(new Set(Object.keys(patch)));
     for (const path of paths) {
@@ -58,26 +63,26 @@ describe.each(BACKENDS)("settings on %s", (_name, open) => {
       // Turning late fees off also forgets when they were turned on, but not the currency of the amounts.
       const expected = path.join(".") === "dunning.lateFee.enabled"
         ? withField(all, ["dunning", "lateFee"], { ...terms, enabled: false, currency: "EUR" }) : withField(all, path, value);
-      expect(await provider.updateSettings(only(path, value) as SettingsPatch), path.join(".")).toEqual(expected);
+      expect(await fresh(provider, only(path, value) as SettingsPatch), path.join(".")).toEqual(expected);
       expect(await provider.getSettings(), path.join(".")).toEqual(expected);
-      expect(await provider.updateSettings(only(path, read(all, path)) as SettingsPatch)).toEqual(SAVED);
+      expect(await fresh(provider, only(path, read(all, path)) as SettingsPatch)).toEqual(SAVED);
     }
   });
 
   it("changes nothing when a patch or one of its groups is empty", async () => {
     const provider = await open();
-    await provider.updateSettings(patch);
-    expect(await provider.updateSettings({})).toEqual(SAVED);
-    expect(await provider.updateSettings({ dunning: { lateFee: {} }, tax: {}, analytics: {}, pluginSettings: { other: {} } })).toEqual(SAVED);
-    expect(await provider.updateSettings({ dunning: undefined, business: undefined, expenseCategories: undefined })).toEqual(SAVED);
-    expect(await provider.updateSettings({ dunning: null, analytics: [], expenseCategories: null } as never)).toEqual(SAVED);
+    await fresh(provider, patch);
+    expect(await fresh(provider, {})).toEqual(SAVED);
+    expect(await fresh(provider, { dunning: { lateFee: {} }, tax: {}, analytics: {}, pluginSettings: { other: {} } })).toEqual(SAVED);
+    expect(await fresh(provider, { dunning: undefined, business: undefined, expenseCategories: undefined })).toEqual(SAVED);
+    expect(await fresh(provider, { dunning: null, analytics: [], expenseCategories: null } as never)).toEqual(SAVED);
   });
 
   it("keeps track of when late-fee terms start to apply", async () => {
     const provider = await open();
     const save = async (at: number, change: SettingsPatch["dunning"]) => {
       vi.setSystemTime(at);
-      return (await provider.updateSettings({ dunning: change })).dunning.lateFee.appliesFrom;
+      return (await fresh(provider, { dunning: change })).dunning.lateFee.appliesFrom;
     };
     // Setting terms is not turning fees on; a caller cannot claim an earlier start.
     expect(await save(NOW, { lateFee: { amount: 9 } })).toBeUndefined();
@@ -91,7 +96,7 @@ describe.each(BACKENDS)("settings on %s", (_name, open) => {
       expect(await save(++at, { lateFee: change }), JSON.stringify(change)).toBe(at);
     // The same number in another currency is another fee.
     await save(++at, { lateFee: { type: "flat", amount: 30 } });
-    await provider.updateSettings({ invoice: { defaultCurrency: "EUR" } });
+    await fresh(provider, { invoice: { defaultCurrency: "EUR" } });
     expect(await save(++at, { lateFee: { amount: 30, currency: "EUR" } })).toBe(at);
     // Nothing that fell due while reminders or fees were off is charged later.
     expect(await save(NOW + 30, { enabled: false })).toBe(at);
@@ -102,7 +107,7 @@ describe.each(BACKENDS)("settings on %s", (_name, open) => {
 
   it("fixes the currency of late-fee amounts when fees are turned on", async () => {
     const provider = await open();
-    const save = async (change: SettingsPatch) => (await provider.updateSettings(change)).dunning.lateFee.currency;
+    const save = async (change: SettingsPatch) => (await fresh(provider, change)).dunning.lateFee.currency;
     const currency = (defaultCurrency: string) => ({ invoice: { defaultCurrency } });
     expect(await save({ ...currency("INR"), dunning: { lateFee: { type: "flat", amount: 2000 } } })).toBe("INR");
     await expect(save({ dunning: { lateFee: { enabled: true, currency: "JPY" } } })).rejects.toThrow();
@@ -121,20 +126,20 @@ describe.each(BACKENDS)("settings on %s", (_name, open) => {
 
   it("refuses a late-fee type without its amount, or a percentage above 50, and changes nothing", async () => {
     const provider = await open();
-    await provider.updateSettings(patch);
+    await fresh(provider, patch);
     for (const lateFee of [{ type: "flat" as const }, { amount: 51 }, { enabled: true, type: "percent" as const, amount: 2000 }]) {
       // Nothing else in the same save is kept either.
-      await expect(provider.updateSettings({ tax: { setAsidePercent: 0.1 }, dunning: { lateFee } })).rejects.toThrow();
+      await expect(fresh(provider, { tax: { setAsidePercent: 0.1 }, dunning: { lateFee } })).rejects.toThrow();
       expect(await provider.getSettings()).toEqual(SAVED);
     }
-    expect((await provider.updateSettings({ dunning: { lateFee: { type: "flat", amount: 30 } } })).dunning)
+    expect((await fresh(provider, { dunning: { lateFee: { type: "flat", amount: 30 } } })).dunning)
       .toEqual({ ...SAVED.dunning, lateFee: { ...SAVED.dunning.lateFee, type: "flat", amount: 30 } });
   });
 
   it("removes the late-fee cap", async () => {
     const provider = await open();
-    await provider.updateSettings(patch);
-    const { lateFee } = (await provider.updateSettings({ dunning: { lateFee: { maxTotal: null } } })).dunning;
+    await fresh(provider, patch);
+    const { lateFee } = (await fresh(provider, { dunning: { lateFee: { maxTotal: null } } })).dunning;
     expect(lateFee).not.toHaveProperty("maxTotal");
     expect(lateFee).toMatchObject({ enabled: true, amount: 5 });
     expect((await provider.getSettings()).dunning.lateFee).toEqual(lateFee);
@@ -142,15 +147,15 @@ describe.each(BACKENDS)("settings on %s", (_name, open) => {
 
   it("replaces a list whole", async () => {
     const provider = await open();
-    await provider.updateSettings(patch);
-    const after = await provider.updateSettings({ expenseCategories: ["Only"], dunning: { reminderDays: [1] } });
+    await fresh(provider, patch);
+    const after = await fresh(provider, { expenseCategories: ["Only"], dunning: { reminderDays: [1] } });
     expect(after).toEqual({ ...SAVED, expenseCategories: ["Only"], dunning: { ...SAVED.dunning, reminderDays: [1] } });
   });
 
   it("keeps defaults for what was never set", async () => {
     const provider = await open();
     const before = await provider.getSettings();
-    const after = await provider.updateSettings({ analytics: { monthlyRevenueTarget: 1 }, dunning: { lateFee: { amount: 7 } } });
+    const after = await fresh(provider, { analytics: { monthlyRevenueTarget: 1 }, dunning: { lateFee: { amount: 7 } } });
     expect(after).toEqual({ ...before, analytics: { ...before.analytics, monthlyRevenueTarget: 1 },
       dunning: { ...before.dunning, lateFee: { ...before.dunning.lateFee, amount: 7 } } });
   });

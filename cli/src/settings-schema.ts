@@ -28,6 +28,7 @@ export const dunningSettingsSchema = z
 // -- settings ------------------------------------------------------------
 export const settingsPatchSchema = z
   .object({
+    revision: z.string().optional(), // from the read this change is based on
     business: z
       .object({
         name: z.string().optional(),
