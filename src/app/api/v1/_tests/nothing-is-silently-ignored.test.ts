@@ -67,8 +67,12 @@ describe("every route that changes state", () => {
   it("refuses a preview flag it will not honour, wherever it is put", async () => {
     const count = await eachWrite(async (handler, path, method) => {
       const places: Array<[string, unknown?, Record<string, string>?]> = [
-        [`${path}?dryRun=true`], [`${path}?dry_run=yes`], [`${path}?preview=true`], [path, undefined, { "X-Dry-Run": "true" }], [path, { dry_run: true }]];
+        [`${path}?dryRun=true`], [`${path}?dry_run=yes`], [`${path}?preview=true`], [path, undefined, { "X-Dry-Run": "true" }], [path, { dry_run: true }],
+        // In the right place, but not plainly true or false: it must not be read as "not a preview".
+        [`${path}?dry_run=TRUE`], [`${path}?dry_run=1`], [`${path}?dry_run=`], [`${path}?dry-run=on`],
+        [`${path}?dry_run=false&dry_run=true`], [`${path}?dry_run=false&dry-run=true`]];
       if (!/\/(onboarding|dunning\/run)$/.test(path)) places.push([path, { dryRun: true }]); // these two document a body flag
+      else places.push([path, { dryRun: "true" }], [path, { dryRun: 1 }], [path, { dryRun: null }]);
       for (const [address, body, headers] of places) {
         resetRateLimitsForTests();
         const result = await call(handler, address, method, body, headers);
@@ -182,6 +186,11 @@ describe("over MCP", () => {
     }
     expect((await tool("request_workspace_manage", { ...send, dryRun: true })).text).toContain('"dryRun":true');
     expect((await api.getInvoice(invoice.id)).data.status).toBe("draft");
+    // A reminder run reads its flag from the body too; there it must be a real boolean.
+    for (const body of [{ dryRun: "true" }, { dryRun: 1 }]) {
+      const run = await tool("request_workspace_manage", { operationId: "post_dunning_run", body: { ...body, invoiceIds: [invoice.id] } });
+      expect([run.isError, run.text], JSON.stringify(body)).toEqual([true, expect.stringMatching(/Nothing was done.*true or false/)]);
+    }
     expect((await tool("request_workspace_manage", { ...send, dryRun: false })).isError).toBe(false);
     expect((await api.getInvoice(invoice.id)).data.status).toBe("sent");
   });

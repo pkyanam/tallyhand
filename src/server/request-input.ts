@@ -43,7 +43,11 @@ const misplaced = (flag: string, where: string, hasPreview: boolean) =>
 /** The same check for a body a route has already parsed. `fields` undefined: look for preview flags only. */
 export function bodyProblem(body: unknown, fields: readonly string[] | undefined, preview: AcceptedInput["preview"] = false): Problem | null {
   if (!body || typeof body !== "object" || Array.isArray(body)) return null;
-  for (const name of Object.keys(body)) {
+  for (const [name, value] of Object.entries(body)) {
+    // A preview flag of another type must not count as "not a preview": "true" ran reminders for real.
+    if (name === "dryRun" && preview === "query or body" && typeof value !== "boolean") {
+      return refuse(`Nothing was done: dryRun must be true or false, not ${JSON.stringify(value)}. To preview, send "dryRun": true; to perform it, leave dryRun out.`, name, "Use true or false");
+    }
     if (fields?.includes(name) || (name === "dryRun" && preview === "query or body")) continue;
     if (isPreviewFlag(name)) return misplaced(name, "request body", Boolean(preview));
     if (fields) {
@@ -61,11 +65,15 @@ export async function inputProblem(req: Request, accepted: AcceptedInput = {}): 
 
   const query = accepted.query ?? [];
   const known = new Set(query.flatMap((name) => [name, snake(name)]));
-  for (const [name, value] of new URL(req.url).searchParams) {
+  const params = new URL(req.url).searchParams;
+  // Only the first of two would be read, so dry_run=false&dry_run=true could act.
+  const flags = [...params.keys()].filter((name) => PREVIEW_PARAMS.includes(name));
+  if (hasPreview && flags.length > 1) return refuse("Nothing was done: send dry_run once, as true or false.", flags[0], "Send dry_run once");
+  for (const [name, value] of params) {
     if (known.has(name) || isInfrastructure(name)) continue;
     // dry_run=false asks for the real thing, which is what happens.
     if (PREVIEW_PARAMS.includes(name) && (value === "false" || (value === "true" && hasPreview))) continue;
-    if (PREVIEW_PARAMS.includes(name) && hasPreview) return refuse(`Nothing was done: ${name} must be true or false.`, name, "Use true or false");
+    if (PREVIEW_PARAMS.includes(name) && hasPreview) return refuse(`Nothing was done: ${name} must be true or false, not ${JSON.stringify(value)}.`, name, "Use true or false");
     if (isPreviewFlag(name)) return misplaced(name, "query", hasPreview);
     const supported = [...query, ...(hasPreview ? ["dry_run"] : [])];
     return refuse(`Unknown query parameter "${name}".${writes ? " Nothing was done." : ""} ${

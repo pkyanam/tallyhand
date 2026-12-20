@@ -12,6 +12,7 @@ export const runtime = "nodejs";
  * report per invoice what was recorded, charged and skipped. Emails no one.
  *
  * - `?dry_run=true` (or `{ "dryRun": true }`) returns the same report and changes nothing.
+ *   Any other value of either is refused before this runs (see request-input).
  * - Optional body `{ "invoiceIds": [...] }` scopes the run; leave it out for every invoice.
  * - Safe to repeat: a second run finds nothing left to do. Also accepts
  *   `Idempotency-Key` (real runs only, so a retried key can't replay a preview).

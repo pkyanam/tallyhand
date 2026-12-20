@@ -602,6 +602,30 @@ describe.each(["convex", "sqlite"] as const)("overdue runs on %s", (kind) => {
       expect([reasons(report, id), reasons(report, "inv_missing")]).toEqual([["not_overdue"], ["not_found"]]);
     });
 
+    it("never charges or records anything when a preview was asked for in any spelling", async () => {
+      await w.fees();
+      const id = await w.sent(100);
+      w.at(feeDue(5) + DAY);
+      const asked: Array<[object, string]> = [
+        [{ dryRun: "true" }, ""], [{ dryRun: "false" }, ""], [{ dryRun: 1 }, ""], [{ dryRun: "yes" }, ""], [{ dryRun: null }, ""], [{ dryRun: [true] }, ""],
+        [{}, "?dry_run=TRUE"], [{}, "?dry_run=1"], [{}, "?dry_run="], [{}, "?dry-run=yes"],
+        [{}, "?dry_run=false&dry_run=true"], [{}, "?dry_run=true&dry-run=false"], [{ dryRun: "true" }, "?dry_run=true"],
+      ];
+      for (const [body, query] of asked) {
+        const reply = await w.call({ ...body, invoiceIds: [id] }, query);
+        const label = `${JSON.stringify(body)} ${query}`;
+        expect(reply.status, label).toBe(400);
+        expect(reply.error?.message, label).toMatch(/Nothing was done.*true or false/i);
+      }
+      // What a preview flag in the right place and type does.
+      expect((await w.call({ dryRun: true, invoiceIds: [id] })).data).toMatchObject({ dryRun: true, lateFees: [{ amount: 25 }] });
+      expect((await w.call({ dryRun: true, invoiceIds: [id] }, "?dry_run=true")).data.dryRun).toBe(true);
+      const untouched = await w.invoice(id);
+      expect([untouched.total, untouched.overdueNotifiedAt, untouched.reminderLog]).toEqual([100, undefined, undefined]);
+      expect((await w.call({ dryRun: false, invoiceIds: [id] })).data.dryRun).toBe(false);
+      expect(await total(id)).toBe(125);
+    });
+
     it("refuses an empty list of invoices instead of running all of them", async () => {
       const id = await w.sent(100);
       w.at(DUE + 8 * DAY);

@@ -185,7 +185,9 @@ uninvoiced tasks + expenses into a draft each run instead.
 `POST /api/v1/dunning/run` records the reminders that are due on overdue
 invoices and adds the late fee that is due, if any. It emails no one. Nothing
 in Tallyhand runs it on a timer: you, your agent or your own scheduler do.
-`?dry_run=true` returns the same report and changes nothing. MCP:
+`?dry_run=true`, or `"dryRun": true` in the body, returns the same report and
+changes nothing. Any other value, such as `"true"` in quotes, or `dry_run` sent
+twice, is refused with a 400 and nothing is done. MCP:
 `preview_overdue_reminders`, `run_overdue_reminders`. CLI: `tally reminders`.
 
 **To charge late fees, turn them on in Settings**, or send
