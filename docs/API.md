@@ -190,14 +190,18 @@ changes nothing. Any other value, such as `"true"` in quotes, or `dry_run` sent
 twice, is refused with a 400 and nothing is done. MCP:
 `preview_overdue_reminders`, `run_overdue_reminders`. CLI: `tally reminders`.
 
-**To charge late fees, turn them on in Settings**, or send
-`PATCH /settings` with, for a flat fee of 25 dollars,
-`{"dunning":{"lateFee":{"enabled":true,"type":"flat","amount":25,"currency":"USD"}}}`.
-`enabled: true` alone is enough when the fee is only a percentage, or when its
-amounts are already recorded in your default currency. Terms saved before fees
-worked on the hosted service stay paused until you do this. Settings then show
-`lateFee.appliesFrom`, which only the server sets. Add `?dry_run=true` to see, in
-`warnings`, what a change would charge before you save it.
+**To charge late fees, turn them on in Settings.** Through the API: read
+`GET /settings`, then send `PATCH /settings` with the `revision` that read
+returned, for a flat fee of 25 dollars
+`{"revision":"…","dunning":{"lateFee":{"enabled":true,"type":"flat","amount":25,"currency":"USD"}}}`.
+For a percentage, or amounts already recorded in your default currency,
+`"enabled": true` with the revision is enough. **If the terms are paused**
+(`enabled` is already true but there is no `appliesFrom`: terms saved before fees
+worked here), sending `enabled: true` again starts nothing, and the reply says so
+in `warnings`: send `enabled: false`, then `enabled: true` with the new revision.
+Settings then show `lateFee.appliesFrom`, which only the server sets. Add
+`?dry_run=true` to see, in `warnings`, what a change would charge before you
+save it.
 
 - Only fees that fall due after `appliesFrom` are charged. It moves forward when
   you change the terms or turn reminders back on.

@@ -92,7 +92,7 @@ export async function runDunning(
   const report: DunningRunReport = {
     dryRun, now, enabled, lateFeeStatus,
     ...(!enabled ? { notice: "Reminders are turned off in Settings, so nothing was done." }
-      : lateFeeStatus === "paused" ? { notice: "Late fees are paused and none will be charged: your terms were saved before fees worked here. Check them and turn late fees on again in Settings." }
+      : lateFeeStatus === "paused" ? { notice: "Late fees are paused and none will be charged: your terms were saved before fees worked here. Check them, then tick \"Apply late fees\" in Settings, or send enabled: false, then enabled: true, with the revision of a fresh read of the settings." }
       : currencyNotice ? { notice: currencyNotice } : {}),
     invoicesChecked: 0, overdueCount: 0, invoices: [], reminders: [], lateFees: [], newlyOverdue: [],
   };

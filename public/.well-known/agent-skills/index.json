@@ -6,7 +6,7 @@
       "description": "Prepare, review and manage Tallyhand invoice drafts, recurring schedules, retainers, public invoice or timesheet links and overdue reminders.",
       "type": "archive",
       "url": "/.well-known/agent-skills/bill-client.zip",
-      "digest": "sha256:4aa15a5d2c3a7aa715c9776e60ba963017ba4c8e302f6233df55b57653f5c805"
+      "digest": "sha256:573132a80a8e93f25b4f00e8e7bb3339219eae33d711e6bc3c61e771b7c4019e"
     },
     {
       "name": "financial",

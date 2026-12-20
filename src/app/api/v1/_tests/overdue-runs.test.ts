@@ -8,6 +8,12 @@ import { makeFunctionReference } from "convex/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_SETTINGS, type Invoice } from "@/core/entities";
 import { current, DAY, DUE, HOUR, openWorkspace, START, type RunBody, type Workspace } from "./overdue-fixture";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { createMcpServer } from "../../../../../cli/src/mcp.js";
+import { TallyhandClient } from "../../../../../cli/src/client.js";
+import { dispatchWorkspaceApi } from "@/server/internal-api";
+import { TEST_TOKEN } from "./helpers";
 
 vi.mock("@/server/provider", async (real) => ({ ...(await real<object>()), getServerProvider: () => current.provider }));
 
@@ -333,6 +339,27 @@ describe.each(["convex", "sqlite"] as const)("overdue runs on %s", (kind) => {
       await w.storeSettings({ ...settings, dunning: { ...settings.dunning, lateFee: { ...settings.dunning.lateFee, enabled: true, graceDays: 5, recurring: "once", ...terms } } });
       return w.sent(150);
     };
+
+    it("say in the reply to a real save that sending enabled: true again started nothing, through REST and both MCP tools", async () => {
+      await paused({ type: "percent", amount: 10 });
+      const said = /paused.*enabled: false, then enabled: true/i;
+      const rest = await w.call2settings({ dunning: { lateFee: { enabled: true } } });
+      expect(rest).toMatchObject({ status: 200, data: { warnings: [expect.stringMatching(said)] } });
+      vi.stubEnv("APP_BASE_URL", "http://localhost"); // the in-process dispatcher accepts only the app's own address
+      const server = createMcpServer(new TallyhandClient({ baseUrl: "http://localhost", token: TEST_TOKEN, fetcher: dispatchWorkspaceApi }));
+      const client = new Client({ name: "t", version: "0" });
+      const [a, b] = InMemoryTransport.createLinkedPair();
+      await Promise.all([server.connect(a), client.connect(b)]);
+      const tool = async (name: string, args: Record<string, unknown>) => JSON.stringify(((await client.callTool({ name, arguments: args })) as { content: Array<{ text: string }> }).content);
+      expect(await tool("update_settings", { patch: { dunning: { lateFee: { enabled: true } } } })).toMatch(said);
+      expect(await tool("setup_workspace", { settings: { dunning: { lateFee: { enabled: true } } }, dryRun: false })).toMatch(said);
+      expect((await w.run()).lateFeeStatus).toBe("paused");
+    });
+
+    it("are described the same way by the run's notice", async () => {
+      await paused({ type: "percent", amount: 10 });
+      expect((await w.run()).notice).toMatch(/tick "Apply late fees" in Settings, or send enabled: false, then enabled: true/);
+    });
 
     it("are not turned on by writing back the group a read returned", async () => {
       const id = await paused({ type: "percent", amount: 10 });
@@ -709,7 +736,7 @@ describe.each(["convex", "sqlite"] as const)("overdue runs on %s", (kind) => {
         w.at(DUE + days * DAY);
         const report = await w.run();
         expect(report).toMatchObject({ lateFeeStatus: "paused", lateFees: [] });
-        expect(report.notice).toMatch(/turn late fees on again/);
+        expect(report.notice).toMatch(/tick "Apply late fees" in Settings, or send enabled: false, then enabled: true/);
         expect(reasons(report, id)).toContain("terms_not_confirmed");
       }
       // Editing one term, or anything else, is not turning fees on.
