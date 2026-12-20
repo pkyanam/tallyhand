@@ -62,7 +62,7 @@ import { formatInvoiceNumber } from "@/lib/invoice-helpers";
 import { CURRENCIES } from "@/core/currencies";
 import type { Settings, TaxRegion } from "@/lib/db/types";
 import { FinancialGrantsCard } from "@/components/settings/financial-grants-card";
-import { DunningCard, StripeCard, StripeConnectCard, TaxCard } from "@/components/settings/dunning-tax-cards";
+import { DunningCard, LateFeeCurrencyHint, StripeCard, StripeConnectCard, TaxCard } from "@/components/settings/dunning-tax-cards";
 
 const MAX_LOGO_BYTES = 500 * 1024;
 
@@ -461,6 +461,7 @@ export function SettingsContent({ authMode }: { authMode?: TallyAuth }) {
                       ))}
                     </SelectContent>
                   </Select>
+                  <LateFeeCurrencyHint settings={settings} />
                 </div>
                 <div className="grid gap-1.5">
                   <Label>Default tax region</Label>

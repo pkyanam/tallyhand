@@ -31,6 +31,18 @@ import { formatCurrency } from "@/lib/utils";
 /* dunning                                                             */
 /* ------------------------------------------------------------------ */
 
+/** Shown where the default currency is chosen: late-fee amounts do not follow it. */
+export function LateFeeCurrencyHint({ settings }: { settings: Settings }) {
+  const { lateFee } = settings.dunning;
+  if (!lateFee.currency || !namesMoney(lateFee)) return null;
+  return (
+    <p className="text-xs text-muted-foreground">
+      Your late-fee amounts stay in {lateFee.currency} if you change this. See
+      Dunning &amp; late fees.
+    </p>
+  );
+}
+
 /** The late-fee fields as typed. Text, so that a field can be empty while it is being changed. */
 interface LateFeeEdits { type?: LateFeePolicy["type"]; amount?: string; graceDays?: string; recurring?: LateFeePolicy["recurring"]; maxTotal?: string }
 

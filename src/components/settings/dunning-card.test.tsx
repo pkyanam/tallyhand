@@ -9,7 +9,7 @@ const update = vi.hoisted(() => vi.fn());
 const invoices = vi.hoisted(() => ({ list: [] as unknown[] }));
 vi.mock("@/lib/db/repos", () => ({ clientRepo: {}, invoiceRepo: {}, settingsRepo: { update } }));
 vi.mock("@/lib/data/use-live-query", () => ({ useLiveQuery: () => invoices.list }));
-import { DunningCard } from "./dunning-tax-cards";
+import { DunningCard, LateFeeCurrencyHint } from "./dunning-tax-cards";
 
 const DAY = 86_400_000;
 const page = (lateFee: Partial<Settings["dunning"]["lateFee"]>) => render(<DunningCard settings={{ ...DEFAULT_SETTINGS,
@@ -95,6 +95,12 @@ describe("late fees in settings", () => {
     page({ enabled: false, type: "flat", amount: 2000, currency: "INR" });
     expect(screen.getByText(/were entered in INR\. Your default currency is now USD, so change them/)).toBeTruthy();
     expect(screen.getByText(/^If you turn late fees on: Overdue invoices in USD are charged \$2000\.00/)).toBeTruthy();
+  });
+
+  it("says beside the default currency that late-fee amounts do not follow it", () => {
+    const hint = (lateFee: object) => render(<LateFeeCurrencyHint settings={{ ...DEFAULT_SETTINGS, dunning: { ...DEFAULT_SETTINGS.dunning, lateFee: { ...DEFAULT_SETTINGS.dunning.lateFee, ...lateFee } } }} />).container.textContent;
+    expect(hint({ type: "flat", currency: "INR" })).toMatch(/stay in INR if you change this/);
+    expect([hint({ type: "percent", currency: "INR" }), hint({ type: "flat" })]).toEqual(["", ""]);
   });
 
   it("says when a change could not be saved, and keeps what was typed", async () => {
