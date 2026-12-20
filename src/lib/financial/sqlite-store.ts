@@ -39,7 +39,7 @@ import {
   type FinancialGrant,
   type FinancialGrantProof,
 } from "../../core/financial/authority";
-import { invoiceFingerprint } from "../../core/financial/snapshot";
+import { invoiceFingerprint, payableFingerprint } from "../../core/financial/snapshot";
 import {
   assertSameMoney,
   legacyTotalToMoney,
@@ -358,7 +358,7 @@ export class SqliteFinancialStore implements FinancialStore {
           const doc = JSON.parse(row.data);
           if (
             String(doc.updatedAt) !== invoice.revision ||
-            invoiceFingerprint(doc) !== invoice.fingerprint
+            payableFingerprint(doc) !== invoice.fingerprint
           )
             throw new Error("Invoice snapshot mismatch");
           if (row.status !== "sent" || doc.status !== "sent")
@@ -623,7 +623,7 @@ export class SqliteFinancialStore implements FinancialStore {
         !!frozen &&
         !!row &&
         workspaceKey(i.scope) === workspaceKey(this.owner) &&
-        row.data === frozen.data &&
+        payableFingerprint(JSON.parse(row.data)) === payableFingerprint(JSON.parse(frozen.data)) &&
         row.status === "sent";
       if (projectionMatches) {
         const doc = JSON.parse(row!.data);

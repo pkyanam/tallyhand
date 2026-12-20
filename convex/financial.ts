@@ -23,7 +23,7 @@ import {
 } from "../src/core/financial/authority";
 import type { Invoice } from "../src/core/entities";
 import {
-  invoiceFingerprint,
+  payableFingerprint,
   snapshotInvoice,
 } from "../src/core/financial/snapshot";
 import {
@@ -823,7 +823,7 @@ async function projectInvoice(ctx: Write, payment: Payment, now: number) {
   )
     return false;
   const { _id, _creationTime, userId, ...invoice } = row;
-  if (invoiceFingerprint(invoice) !== payment.invoice.fingerprint) return false;
+  if (payableFingerprint(invoice) !== payment.invoice.fingerprint) return false;
   await ctx.db.patch(row._id, { status: "paid", updatedAt: now });
   const rev = await ctx.db
     .query("workspaceRevisions")

@@ -57,24 +57,11 @@ const howToFree = (kind: EntryKind, holder: Invoice): string => {
 };
 
 /** Fields that are not part of the billed document. */
-const UNLOCKED_FIELDS = new Set(["cloudLinkEnabled", "publicToken", "reminderLog", "overdueNotifiedAt"]);
+const UNLOCKED_FIELDS = new Set(["cloudLinkEnabled", "publicToken"]);
+/** Written only by a reminder run, through `StorageProvider.settleOverdue`. */
+const OVERDUE_HISTORY = ["reminderLog", "lateFeeApplications", "overdueNotifiedAt"] as const;
 /** Never editable; dropped the way the storage providers already drop them. */
 const IGNORED_FIELDS = new Set(["id", "createdAt", "manualPaymentAssertion"]);
-
-const near = (a: number | undefined, b: number) => a !== undefined && Math.abs(a - b) < 0.005;
-
-/** The automatic late fee appends one line and records it; nothing else moves. */
-function isLateFeeAppend(existing: Invoice, patch: Partial<Invoice>): boolean {
-  const { lineItems, subtotal, total, lateFeeApplications } = patch;
-  const expected = new Set(["lineItems", "subtotal", "total", "lateFeeApplications", "updatedAt"]);
-  const before = existing.lineItems.length;
-  return Object.keys(patch).every((key) => expected.has(key)) && Array.isArray(lineItems) && Array.isArray(lateFeeApplications)
-    && lineItems.length === before + 1 && same(lineItems.slice(0, before), existing.lineItems)
-    && lineItems[before].sourceType !== "task" && lineItems[before].sourceType !== "expense"
-    && lateFeeApplications.length === (existing.lateFeeApplications?.length ?? 0) + 1
-    && near(subtotal, existing.subtotal + lineItems[before].amount)
-    && near(total, existing.total + lineItems[before].amount);
-}
 
 /** Caller-supplied totals must be what the lines add up to. */
 export function assertTotalsMatch(lineItems: InvoiceLineItem[], given: { subtotal?: number; total?: number }): void {
@@ -95,22 +82,26 @@ export function assertTotalsMatch(lineItems: InvoiceLineItem[], given: { subtota
 export function allowedInvoicePatch(existing: Invoice, patch: Partial<Invoice>): Partial<Invoice> {
   const clean = Object.fromEntries(
     Object.entries(patch).filter(([key]) => !IGNORED_FIELDS.has(key))) as Partial<Invoice>;
+  // A run also checks the invoice's payments. An edit cannot, so it may not add a
+  // fee. This also stops app versions older than `settleOverdue` from charging one.
+  if (OVERDUE_HISTORY.some((key) => key in clean && !same(clean[key], existing[key]))) {
+    throw new BillingRuleError("Reminder history and late fees are recorded only by a reminder run", 409, { id: existing.id });
+  }
   const isDraft = existing.status === "draft";
   const changed = Object.entries(clean).filter(([key, value]) =>
     key !== "updatedAt" && !UNLOCKED_FIELDS.has(key) && !same(value, existing[key as keyof Invoice]));
 
-  const lateFee = existing.status === "sent" && isLateFeeAppend(existing, clean);
   if (!isDraft && changed.length > 0) {
     if (existing.status === "paid") throw new BillingRuleError(paidMessage(existing), 409, { id: existing.id, status: existing.status });
     const revising = changed.length === 1 && clean.status === "draft";
-    if (!revising && !lateFee) {
+    if (!revising) {
       throw new BillingRuleError(sentMessage(existing), 409, { id: existing.id, status: existing.status });
     }
   }
   if (isDraft && clean.status !== undefined && clean.status !== "draft") {
     throw new BillingRuleError("Change status through the send and paid actions, not an edit", 400);
   }
-  if (!lateFee && (clean.lineItems || clean.subtotal !== undefined || clean.total !== undefined)) {
+  if (clean.lineItems || clean.subtotal !== undefined || clean.total !== undefined) {
     // Unchanged stored totals are fine even on old invoices that never matched.
     const moved = (field: "subtotal" | "total") =>
       clean.lineItems && !same(clean.lineItems, existing.lineItems) || !same(clean[field], existing[field]);
