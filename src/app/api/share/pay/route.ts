@@ -10,6 +10,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getShareDeps } from "@/lib/share/server-deps";
+import { publicShareError } from "@/lib/share/public-view";
 import { resolveShareToken } from "@/lib/share/service";
 import {
   hasSharePaymentHandler,
@@ -71,11 +72,10 @@ export async function POST(req: Request) {
     });
     return NextResponse.json(result);
   } catch (err) {
-    const maybeStatus =
-      err instanceof Error ? (err as { status?: unknown }).status : undefined;
-    const status = typeof maybeStatus === "number" ? maybeStatus : 500;
-    const message =
-      err instanceof Error ? err.message : "Payment request failed";
+    const { status, message } = publicShareError(
+      err,
+      "Online payment is unavailable right now. Contact the sender for payment instructions.",
+    );
     return NextResponse.json({ error: message }, { status });
   }
 }

@@ -10,34 +10,39 @@ import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { CheckCircle2, CreditCard, Loader2 } from "lucide-react";
-import type { Client, Invoice, InvoiceLineItem, Task } from "@/core/entities";
-import type { EstimateSnapshot, ResolvedShare } from "@/lib/share/service";
+// Types only. These components run in the visitor's browser, so their props are
+// public: they take the visitor-safe shapes, never a stored record.
+import type {
+  PublicEstimate,
+  PublicInvoice,
+  PublicSeller,
+  PublicTimesheet,
+} from "@/lib/share/public-view";
 
-const usd = (n: number) =>
-  new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(
-    n,
-  );
+const money = (n: number, currency: string) =>
+  new Intl.NumberFormat("en-US", { style: "currency", currency }).format(n);
+const usd = (n: number) => money(n, "USD");
 const fmtDate = (ms: number) => new Date(ms).toLocaleDateString("en-US");
 
-interface LineItem {
-  description?: string;
-  quantity?: number;
-  rate?: number;
-  amount?: number;
-}
-
-function snapshotItems(snap: EstimateSnapshot): LineItem[] {
-  if (!Array.isArray(snap.lineItems)) return [];
-  return snap.lineItems.map((li) => ({
-    description:
-      typeof li.description === "string" ? li.description : undefined,
-    quantity: typeof li.quantity === "number" ? li.quantity : undefined,
-    rate: typeof li.rate === "number" ? li.rate : undefined,
-    amount: typeof li.amount === "number" ? li.amount : undefined,
-  }));
-}
-
 // -- invoice ---------------------------------------------------------------
+
+function Seller({ seller }: { seller: PublicSeller }) {
+  return (
+    <section aria-label="From" className="text-sm text-muted-foreground">
+      {seller.name && (
+        <p className="font-medium text-foreground">{seller.name}</p>
+      )}
+      {seller.ownerName && <p>{seller.ownerName}</p>}
+      {seller.address && <p className="whitespace-pre-line">{seller.address}</p>}
+      {seller.email && <p>{seller.email}</p>}
+      {seller.taxId && (
+        <p>
+          {seller.taxIdLabel}: {seller.taxId}
+        </p>
+      )}
+    </section>
+  );
+}
 
 export function InvoiceShareView({
   token,
@@ -45,22 +50,16 @@ export function InvoiceShareView({
   paymentsConfigured,
 }: {
   token: string;
-  invoice: Invoice & { client: Client | null };
+  invoice: PublicInvoice;
   paymentsConfigured: boolean;
 }) {
-  const items: InvoiceLineItem[] = Array.isArray(invoice.lineItems)
-    ? invoice.lineItems
-    : [];
-  const invoiceMoney = (n: number) =>
-    new Intl.NumberFormat("en-US", {
-      style: "currency",
-      currency: invoice.currency ?? "USD",
-    }).format(n);
+  const invoiceMoney = (n: number) => money(n, invoice.currency);
   return (
     <div className="space-y-6">
+      {invoice.seller && <Seller seller={invoice.seller} />}
       <div>
         <p className="text-sm text-muted-foreground">
-          Invoice {invoice.invoiceNumber}
+          {invoice.documentType ?? "Invoice"} {invoice.invoiceNumber}
         </p>
         <h1 className="text-2xl font-semibold">
           {invoiceMoney(invoice.total)}{" "}
@@ -71,6 +70,11 @@ export function InvoiceShareView({
         {invoice.client && (
           <p className="text-sm text-muted-foreground">
             Billed to {invoice.client.name}
+          </p>
+        )}
+        {invoice.issueDate != null && (
+          <p className="text-xs text-muted-foreground">
+            Issued {fmtDate(invoice.issueDate)}
           </p>
         )}
         <p className="text-xs text-muted-foreground capitalize">
@@ -87,7 +91,7 @@ export function InvoiceShareView({
           </tr>
         </thead>
         <tbody>
-          {items.map((li, i) => (
+          {invoice.lineItems.map((li, i) => (
             <tr key={i} className="border-b">
               <td className="py-2 pr-2">{li.description ?? "—"}</td>
               <td className="py-2 pr-2 text-right">{li.quantity ?? "—"}</td>
@@ -101,6 +105,24 @@ export function InvoiceShareView({
           ))}
         </tbody>
         <tfoot>
+          {invoice.subtotal != null && (
+            <tr className="text-muted-foreground">
+              <td colSpan={3} className="py-2 pr-2 text-right">
+                Subtotal
+              </td>
+              <td className="py-2 text-right">
+                {invoiceMoney(invoice.subtotal)}
+              </td>
+            </tr>
+          )}
+          {invoice.taxes?.map((tax, i) => (
+            <tr key={i} className="text-muted-foreground">
+              <td colSpan={3} className="py-2 pr-2 text-right">
+                {tax.label}
+              </td>
+              <td className="py-2 text-right">{invoiceMoney(tax.amount)}</td>
+            </tr>
+          ))}
           <tr className="font-semibold">
             <td colSpan={3} className="py-2 pr-2 text-right">
               Total
@@ -333,7 +355,7 @@ export function TimesheetShareView({
   timesheet,
 }: {
   token: string;
-  timesheet: NonNullable<ResolvedShare["timesheet"]>;
+  timesheet: PublicTimesheet;
 }) {
   const [approved, setApproved] = useState<boolean>(
     Boolean(timesheet.approved),
@@ -345,7 +367,6 @@ export function TimesheetShareView({
     formState: { isSubmitting },
   } = useForm<ApproveValues>({ resolver: zodResolver(ApproveSchema) });
 
-  const tasks: Task[] = Array.isArray(timesheet.tasks) ? timesheet.tasks : [];
   const weekLabel = fmtDate(timesheet.weekStartMs);
 
   async function onApprove(values: ApproveValues) {
@@ -380,10 +401,10 @@ export function TimesheetShareView({
           </tr>
         </thead>
         <tbody>
-          {tasks.map((t) => (
-            <tr key={t.id} className="border-b">
+          {timesheet.tasks.map((t, i) => (
+            <tr key={i} className="border-b">
               <td className="py-2 pr-2">{t.name}</td>
-              <td className="py-2 pr-2">{fmtDate(t.startAt)}</td>
+              <td className="py-2 pr-2">{fmtDate(t.date)}</td>
               <td className="py-2 text-right">
                 {(t.durationMinutes / 60).toFixed(2)}
               </td>
@@ -397,7 +418,7 @@ export function TimesheetShareView({
             </td>
             <td className="py-2 text-right">
               {(timesheet.totals.minutes / 60).toFixed(2)}h ·{" "}
-              {usd(timesheet.totals.amount)}
+              {money(timesheet.totals.amount, timesheet.currency)}
             </td>
           </tr>
         </tfoot>
@@ -461,10 +482,10 @@ export function TimesheetShareView({
 export function EstimateShareView({
   estimate,
 }: {
-  estimate: EstimateSnapshot;
+  estimate: PublicEstimate;
 }) {
   const snap = estimate;
-  const items: LineItem[] = snapshotItems(snap);
+  const items = snap.lineItems;
   return (
     <div className="space-y-6">
       <div>

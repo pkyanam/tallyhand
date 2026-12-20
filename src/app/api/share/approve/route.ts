@@ -6,6 +6,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getShareDeps } from "@/lib/share/server-deps";
+import { publicShareError } from "@/lib/share/public-view";
 import { approveTimesheet } from "@/lib/share/service";
 
 export const runtime = "nodejs";
@@ -33,14 +34,15 @@ export async function POST(req: Request) {
       approverName: parsed.data.approverName,
       note: parsed.data.note,
     });
-    return NextResponse.json({ approval }, { status: 201 });
+    // The stored row also names the owner, client and link ids: return only
+    // what the approver submitted and when it was recorded.
+    const { weekStartMs, approvedAt, approverName, note } = approval;
+    return NextResponse.json(
+      { approval: { weekStartMs, approvedAt, approverName, note } },
+      { status: 201 },
+    );
   } catch (err) {
-    const maybeStatus =
-      err instanceof Error
-        ? (err as { status?: unknown }).status
-        : undefined;
-    const status = typeof maybeStatus === "number" ? maybeStatus : 500;
-    const message = err instanceof Error ? err.message : "Approval failed";
+    const { status, message } = publicShareError(err, "Approval failed");
     return NextResponse.json({ error: message }, { status });
   }
 }

@@ -8,7 +8,8 @@
  * - `resolveShareToken`: public capability resolution for /share/[token].
  *   Verifies the HMAC signature, DB expiry, type match, and revocation,
  *   then loads the shared payload scoped to the link OWNER (never the
- *   anonymous visitor).
+ *   anonymous visitor). The result holds the owner's RAW records for trusted
+ *   server code; send visitors `toPublicShare(resolved)` from ./public-view.
  * - `approveTimesheet`: public timesheet approval with anti-abuse guards
  *   (one approval per link+week; expired/revoked links rejected).
  *
@@ -149,6 +150,7 @@ export interface EstimateSnapshot {
   lineItems?: Array<Record<string, unknown>>;
 }
 
+/** SERVER ONLY: raw owner records. Never serialize this to a visitor. */
 export interface ResolvedShare {
   link: ShareLinkRow;
   invoice?: Invoice & { client: Client | null };
@@ -156,6 +158,7 @@ export interface ResolvedShare {
   timesheet?: {
     client: Client | null;
     weekStartMs: number;
+    currency: string;
     projects: Project[];
     tasks: Task[];
     totals: { minutes: number; amount: number };
@@ -223,7 +226,8 @@ export async function resolveShareToken(
     const projectIds = new Set(projects.map((p) => p.id));
     const allTasks = await owner.listTasks();
     const tasks = allTasks.filter(
-      (t) => projectIds.has(t.projectId) && t.startAt >= weekStart && t.startAt < weekEnd,
+      // A running timer (endAt 0) is not finished work, so it is neither shown nor approved.
+      (t) => projectIds.has(t.projectId) && t.endAt > 0 && t.startAt >= weekStart && t.startAt < weekEnd,
     );
     const minutes = tasks.reduce((s, t) => s + t.durationMinutes, 0);
     const rateByProject = new Map(projects.map((p) => [p.id, p.rateOverride ?? client.defaultRate ?? 0]));
@@ -233,9 +237,10 @@ export async function resolveShareToken(
     );
     const approvals = await owner.listTimesheetApprovalsByLink(link.id);
     const approved = approvals.some((a) => a.weekStartMs === weekStart);
+    const currency = (await owner.getSettings()).invoice?.defaultCurrency || "USD";
     return {
       link,
-      timesheet: { client: client ?? null, weekStartMs: weekStart, projects, tasks, totals: { minutes, amount }, approved },
+      timesheet: { client: client ?? null, weekStartMs: weekStart, currency, projects, tasks, totals: { minutes, amount }, approved },
     };
   }
 

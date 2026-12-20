@@ -5,6 +5,7 @@
  * and the invoice view includes the Pay button (payment plugin slot stub).
  */
 import { getShareDeps } from "@/lib/share/server-deps";
+import { publicShareError, toPublicShare, type PublicShare } from "@/lib/share/public-view";
 import { resolveShareToken } from "@/lib/share/service";
 import { hasSharePaymentHandler } from "@/lib/share/payment-slot";
 import { EstimateShareView, InvoiceShareView, TimesheetShareView } from "./share-views";
@@ -24,14 +25,13 @@ function ShareError({ title, detail }: { title: string; detail: string }) {
 
 export default async function SharePage({ params }: { params: { token: string } }) {
   const { token } = params;
-  let resolved;
+  // The views below are client components: every prop they receive is written
+  // into the page source, so they only ever get the visitor-safe shape.
+  let share: PublicShare;
   try {
-    resolved = await resolveShareToken(getShareDeps(), token);
+    share = toPublicShare(await resolveShareToken(getShareDeps(), token));
   } catch (err) {
-    const maybeStatus =
-      err instanceof Error ? (err as { status?: unknown }).status : undefined;
-    const status = typeof maybeStatus === "number" ? maybeStatus : 500;
-    const message = err instanceof Error ? err.message : "Could not load this shared page.";
+    const { status, message } = publicShareError(err, "Could not load this shared page.");
     return (
       <ShareError
         title={status === 410 ? "This link has expired" : "Link unavailable"}
@@ -49,17 +49,17 @@ export default async function SharePage({ params }: { params: { token: string } 
         </div>
       </header>
       <div className="mx-auto max-w-3xl px-6 py-8">
-        {resolved.invoice != null && (
+        {share.type === "invoice" && (
           <InvoiceShareView
             token={token}
-            invoice={resolved.invoice}
+            invoice={share.invoice}
             paymentsConfigured={hasSharePaymentHandler()}
           />
         )}
-        {resolved.timesheet != null && (
-          <TimesheetShareView token={token} timesheet={resolved.timesheet} />
+        {share.type === "timesheet" && (
+          <TimesheetShareView token={token} timesheet={share.timesheet} />
         )}
-        {resolved.estimate != null && <EstimateShareView estimate={resolved.estimate} />}
+        {share.type === "estimate" && <EstimateShareView estimate={share.estimate} />}
       </div>
     </main>
   );

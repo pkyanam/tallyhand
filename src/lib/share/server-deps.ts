@@ -4,6 +4,7 @@
  * auth resolver; `providerForUser` scopes to an explicit user id (used by
  * share-token resolution to load the LINK OWNER's data).
  */
+import { unstable_noStore as noStore } from "next/cache";
 import { getServerProvider, getServerProviderForUser } from "@/server/provider";
 import type { StorageProvider } from "@/core/storage";
 import type { HostedStorageProvider } from "@/lib/db/hosted-types";
@@ -21,7 +22,15 @@ function asHosted(p: StorageProvider): HostedStorageProvider {
   return p as HostedStorageProvider;
 }
 
+/**
+ * The Convex and Neon providers read over `fetch`, which Next.js 14 stores in
+ * its data cache for a year unless told otherwise. Share pages touch no cookie
+ * or header that would opt them out, so without this a link that had been
+ * opened once kept working after it was revoked, showing the old invoice.
+ * Every share surface gets its providers here, so none can forget.
+ */
 export function getShareDeps(): ShareDeps {
+  noStore();
   return {
     ownerProvider: asHosted(getServerProvider()),
     providerForUser: (userId: string) => asHosted(getServerProviderForUser(userId)),
