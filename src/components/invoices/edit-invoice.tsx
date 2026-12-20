@@ -31,7 +31,6 @@ import {
   saveInvoice,
 } from "@/lib/invoice-helpers";
 import type { Invoice, InvoiceStatus } from "@/lib/db/types";
-import { newInvoicePublicToken } from "@/lib/db/id";
 import { InvoiceSharePanel } from "@/components/invoices/invoice-share-panel";
 
 function statusBadge(status: InvoiceStatus) {
@@ -153,7 +152,6 @@ export function EditInvoiceContent({
     }
     setSaving(true);
     try {
-      const publicToken = draft.publicToken ?? newInvoicePublicToken();
       await saveInvoice(draft.id, {
         clientId: draft.clientId,
         invoiceNumber: draft.invoiceNumber,
@@ -163,15 +161,9 @@ export function EditInvoiceContent({
         subtotal: draft.subtotal,
         total: draft.total,
         notes: draft.notes,
-        publicToken,
         ...localizationOf(draft),
       });
-      const nextDraft = { ...draft, publicToken };
-      setDraft(nextDraft);
-      lastSyncedRef.current = JSON.stringify({
-        ...nextDraft,
-        updatedAt: nextDraft.updatedAt,
-      });
+      lastSyncedRef.current = JSON.stringify(draft);
       showNotice("Saved.");
     } catch (error) {
       showNotice(error instanceof Error ? error.message : "Could not save this invoice.");

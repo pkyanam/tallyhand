@@ -7025,7 +7025,7 @@
           },
           "cloudLinkEnabled": {
             "type": "boolean",
-            "description": "Cloud link enabled by default on create; false keeps the invoice private."
+            "description": "Whether sending the invoice creates its public link (default true). Drafts have no link."
           },
           "shareUrl": {
             "type": [
@@ -7167,7 +7167,7 @@
         "properties": {
           "cloudLinkEnabled": {
             "type": "boolean",
-            "description": "Cloud link enabled by default on create; false keeps the invoice private."
+            "description": "Whether sending the invoice creates its public link (default true). Drafts have no link."
           },
           "id": {
             "type": "string"
@@ -7285,11 +7285,17 @@
       },
       "InvoicePatch": {
         "type": "object",
-        "description": "status is not accepted here — use /send and /paid.",
+        "description": "Only drafts can be edited. The one status accepted is \"draft\", sent on its own, which revises a sent invoice; use /send and /paid to move forward.",
         "properties": {
           "cloudLinkEnabled": {
             "type": "boolean",
-            "description": "Cloud link enabled by default on create; false keeps the invoice private."
+            "description": "true creates the public link now; false revokes it."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft"
+            ]
           },
           "clientId": {
             "type": "string"

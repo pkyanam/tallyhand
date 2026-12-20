@@ -16,13 +16,11 @@
  * expenses billed when the invoice is *sent*. The scheduler runs unattended,
  * so it marks its sources billed at generation time (isBilled + invoiceId).
  * Work already on any invoice, drafts included, is never swept. Drafts still
- * need a human/agent to review and send.
+ * need a human/agent to review and send, and have no public link until then.
  */
-import { withInvoiceLinks } from "@/server/invoice-links";
 import { createDraftInvoice } from "@/core/billing-workflows";
 import { sourceRefs } from "@/core/billable-work";
 import { computeDueDate, invoiceTotals } from "@/core/invoice";
-import { newInvoicePublicToken } from "@/core/id";
 import { scheduleLineItems } from "@/core/schedule-lines";
 import type { Invoice } from "@/core/entities";
 import type { StorageProvider } from "@/core/storage";
@@ -94,8 +92,6 @@ async function generateDraft(
     subtotal,
     total,
     notes: `Auto-generated from recurring schedule "${schedule.name}". Review before sending.`,
-    publicToken: newInvoicePublicToken(),
-    cloudLinkEnabled: true,
   });
 }
 
@@ -119,7 +115,6 @@ export async function runSchedule(
       const claim = { isBilled: true, invoiceId: invoice.id };
       await (kind === "task" ? provider.updateTask(id, claim) : provider.updateExpense(id, claim));
     }
-    await withInvoiceLinks(invoice, true);
   }
 
   const advanced = advanceAfterRun(schedule, nowMs);

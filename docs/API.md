@@ -193,9 +193,23 @@ curl -s -X POST $BASE/expenses/bulk -H "$H" -H 'Content-Type: application/json' 
 ## Invoice lifecycle & deletion guards
 
 - Invoices are **always created as drafts** (initial `status` must be omitted or
-  `draft`). `PATCH /invoices/{id}` never accepts `status` — advance it only via
+  `draft`), with no public link. `PATCH /invoices/{id}` does not advance `status` — use
   `POST /invoices/{id}/send` (draft → sent, marks sources billed) then
-  `POST /invoices/{id}/paid` (sent → paid). Wrong transitions → 409.
+  `POST /invoices/{id}/paid` (sent → paid). Wrong transitions → 409. Sending
+  creates the public link unless `cloudLinkEnabled` is `false`; it emails no one.
+- **Sent and paid invoices are locked**: changing their contents → 409. To correct
+  a sent invoice, revise it with `PATCH {"status":"draft"}` on its own, edit, then
+  send again. Paid invoices never change.
+- A time entry or expense can be on **one** invoice, drafts included; a second
+  one → 409. Running timers cannot be billed. `isBilled`/`invoiceId` follow the
+  invoice and cannot be set directly. Once the invoice is sent, the entry's time,
+  project, amount and client are locked too.
+- `subtotal`/`total` are optional, and must match the lines when given (400).
+  Invoice numbers are unique (409).
+- New drafts are priced at the project's rate override, else the rate card in
+  force when the work started (project card before client card, matching line
+  before card default), else the client's default rate. Hours are exact and each
+  line rounds half up to the cent once.
 - Deletes are guard-railed: clients/projects/tasks/expenses/schedules refuse with
   **409** while related records exist (`error.details` carries per-relation
   counts, e.g. `taskCount`, `invoiceCount`). Only draft invoices can be

@@ -56,9 +56,9 @@ Every route except GET /health and GET /openapi.json needs
 
 ## Invoice links and PDFs
 
-Cloud invoice creation returns shareUrl and pdfUrl by default. Anyone with the
-link can view its saved contents. Get sharing approval or set cloudLinkEnabled
-false when creating a private draft. update_invoice supports replacing lineItems
+Sending an invoice creates its public link and returns shareUrl and pdfUrl; a
+draft has none. Sending emails no one. Anyone with the link can view the saved
+invoice. Set cloudLinkEnabled false on the draft to send without a link. update_invoice supports replacing lineItems
 (preserve sourceType/sourceId), client, dates, currency, notes and payment method.
 get_invoice returns the current saved invoice and links. Do not invent URLs or
 build a substitute PDF. Downloading the PDF does not send the invoice.
@@ -101,7 +101,12 @@ reconcile partial validation failures.
   \`invoice send\`. Drafts are safe to create and discard.
 - Invoice **status is a lifecycle, not a field**: change it only via
   \`invoice send\` / \`invoice paid\` (API: \`POST /invoices/{id}/send|/paid\`) —
-  PATCH rejects status changes, and \`send\` is refused (409) on paid invoices.
+  PATCH rejects other status changes, and \`send\` is refused (409) on paid invoices.
+- **Sent and paid invoices are locked** (409). To correct a sent one, revise it
+  first: \`invoice update <id> --patch '{"status":"draft"}'\`, then edit and send
+  again. Paid invoices never change.
+- Each time entry or expense can be on one invoice. Running timers are never
+  billed, and billed flags change only through an invoice.
 - Deletes are guarded: clients/projects with children, billed tasks/expenses,
   and sent/paid invoices all 409 with an explanation — read \`error.details\`.
 - \`--items\` / \`--line-items\` take a **JSON array string** — quote it for

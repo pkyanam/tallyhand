@@ -31,6 +31,14 @@ describe("invoice sharing availability", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Enable cloud link" })).toBeTruthy());
     expect(fetcher.mock.calls[1][1].body).toBe(JSON.stringify({ enabled: false }));
   });
+  it("does not create a link just because a draft was opened", async () => {
+    const fetcher = vi.fn().mockResolvedValue(Response.json({ data: { cloudLinkEnabled: true, shareUrl: null } }));
+    vi.stubGlobal("fetch", fetcher);
+    render(<InvoiceSharePanel invoice={invoice} readOnly={false} dirty={false} cloudSharingEnabled />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Create cloud link now" })).toBeTruthy());
+    expect(screen.getByText(/created when you mark the invoice as sent/)).toBeTruthy();
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
   it("does not automatically re-enable a disabled invoice", async () => {
     const fetcher = vi.fn().mockResolvedValue(Response.json({ data: { cloudLinkEnabled: false, shareUrl: null } }));
     vi.stubGlobal("fetch", fetcher);

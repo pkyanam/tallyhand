@@ -18,7 +18,7 @@ import {
   settingsRepo,
   taskRepo,
 } from "@/lib/db/repos";
-import { newId, newInvoicePublicToken } from "@/lib/db/id";
+import { newId } from "@/lib/db/id";
 import {
   buildUnbilledLineItems,
   computeDueDate,
@@ -174,7 +174,6 @@ export function NewInvoiceContent() {
       lineItems,
       subtotal,
       total,
-      publicToken: newInvoicePublicToken(),
       createdAt: 0,
       updatedAt: 0,
       currency: settings.invoice.defaultCurrency,
@@ -218,7 +217,6 @@ export function NewInvoiceContent() {
         subtotal: draft.subtotal,
         total: draft.total,
         notes: draft.notes,
-        publicToken: draft.publicToken ?? newInvoicePublicToken(),
         cloudLinkEnabled: draft.cloudLinkEnabled ?? true,
         currency: draft.currency,
         taxRegion: draft.taxRegion,

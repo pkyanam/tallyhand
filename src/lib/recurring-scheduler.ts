@@ -1,4 +1,3 @@
-import { newInvoicePublicToken } from "@/core/id";
 import { advanceSchedule } from "@/core/recurring";
 import { computeDueDate, invoiceTotals } from "@/core/invoice";
 import { scheduleLineItems } from "@/core/schedule-lines";
@@ -105,7 +104,6 @@ async function generateInvoiceForSchedule(
     subtotal,
     total,
     notes: `Auto-generated from recurring schedule "${s.name}".`,
-    publicToken: newInvoicePublicToken(),
   });
 
   // The draft already holds this work. Marking it billed as well keeps it out

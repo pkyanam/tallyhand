@@ -255,7 +255,7 @@ export function createMcpServer(api: Api, options: McpAuthOptions = {}, observeC
 
   tool(
     "list_unbilled",
-    "Unbilled work grouped by client/project with hours and dollar amounts. Amounts use project.rateOverride ?? client.defaultRate. Review this before drafting an invoice.",
+    "Unbilled work grouped by client/project with hours and dollar amounts. Uses project override, rate cards, then client rate. Review this before drafting an invoice.",
     {
       clientId: z.string().optional(),
       projectId: z.string().optional(),
@@ -369,7 +369,7 @@ export function createMcpServer(api: Api, options: McpAuthOptions = {}, observeC
 
   tool(
     "create_invoice_draft",
-    "Create draft with cloud shareUrl/pdfUrl by default; anyone with link can view. Set cloudLinkEnabled:false for private. Nothing billed until send_invoice. Omit items for unbilled work.",
+    "Create a draft; no public link or billing until send_invoice, which creates one. Set cloudLinkEnabled:false for private. Omit items for unbilled work.",
     {
       clientId: z.string().describe("Client id."),
       projectId: z.string().optional().describe("Scope auto-build to one project."),

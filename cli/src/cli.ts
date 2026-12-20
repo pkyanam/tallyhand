@@ -342,7 +342,7 @@ export function buildProgram(): Command {
   const invoice = program.command("invoice").description("Draft and manage invoices");
   invoice
     .command("draft")
-    .description("Create draft with cloud link by default; nothing billed until send")
+    .description("Create a draft; nothing billed and no public link until send")
     .option("--private", "disable public cloud link for this invoice")
     .option("--client <id>", "client id (builds from unbilled work)")
     .option("--project <id>", "scope unbilled work to a project")

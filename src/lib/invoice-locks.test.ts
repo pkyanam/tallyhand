@@ -19,7 +19,9 @@ describe("browser-stored invoices", () => {
     await expect(draft(task.id)).rejects.toThrow(`already on invoice ${inv.invoiceNumber}`);
     await expect(draft("none", { invoiceNumber: inv.invoiceNumber })).rejects.toThrow("already used");
     await expect(markInvoicePaid(inv.id)).rejects.toThrow("must be sent");
+    expect(inv.publicToken).toBeUndefined();
     await markInvoiceSent(inv);
+    expect((await p.getInvoice(inv.id))!.publicToken).toBeTruthy(); // the browser-only link appears on send
     await expect(saveInvoice(inv.id, { notes: "x" })).rejects.toThrow("has been sent and is locked");
     await reviseInvoice(inv.id);
     await saveInvoice(inv.id, { notes: "x" });

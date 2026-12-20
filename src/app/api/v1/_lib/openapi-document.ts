@@ -1595,7 +1595,7 @@ export const OPENAPI_V1 = {
         type: "object",
         properties: {
           manualPaymentAssertion: { $ref: "#/components/schemas/InvoiceManualPaymentAssertion", readOnly: true },
-          cloudLinkEnabled: { type: "boolean", description: "Cloud link enabled by default on create; false keeps the invoice private." },
+          cloudLinkEnabled: { type: "boolean", description: "Whether sending the invoice creates its public link (default true). Drafts have no link." },
           shareUrl: { type: ["string", "null"], description: "Canonical public URL on create/get/update responses." },
           pdfUrl: { type: ["string", "null"], description: "Direct public PDF URL; null when sharing is disabled or unavailable." },
           id: { type: "string" },
@@ -1636,7 +1636,7 @@ export const OPENAPI_V1 = {
         type: "object",
         required: ["clientId", "issueDate", "lineItems"],
         properties: {
-          cloudLinkEnabled: { type: "boolean", description: "Cloud link enabled by default on create; false keeps the invoice private." },
+          cloudLinkEnabled: { type: "boolean", description: "Whether sending the invoice creates its public link (default true). Drafts have no link." },
           id: { type: "string" },
           clientId: { type: "string" },
           invoiceNumber: { type: "string" },
@@ -1675,9 +1675,10 @@ export const OPENAPI_V1 = {
       },
       InvoicePatch: {
         type: "object",
-        description: "status is not accepted here — use /send and /paid.",
+        description: "Only drafts can be edited. The one status accepted is \"draft\", sent on its own, which revises a sent invoice; use /send and /paid to move forward.",
         properties: {
-          cloudLinkEnabled: { type: "boolean", description: "Cloud link enabled by default on create; false keeps the invoice private." },
+          cloudLinkEnabled: { type: "boolean", description: "true creates the public link now; false revokes it." },
+          status: { type: "string", enum: ["draft"] },
           clientId: { type: "string" },
           invoiceNumber: { type: "string" },
           issueDate: { type: "number" },

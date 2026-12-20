@@ -118,12 +118,11 @@ export function InvoiceSharePanel({
         const disabled = result.data.cloudLinkEnabled === false;
         setCloudDisabled(disabled);
         if (result.data.shareUrl) setCloudUrl(new URL(result.data.shareUrl, window.location.origin).toString());
-        else if (!disabled) await setCloudSharing(true);
       } catch (error) { if (!cancelled) setCloudError(error instanceof Error ? error.message : "Could not load cloud sharing."); }
       finally { if (!cancelled) setCloudBusy(false); }
     })();
     return () => { cancelled = true; };
-  }, [cloudSharingEnabled, invoice.id, invoice.cloudLinkEnabled, setCloudSharing]);
+  }, [cloudSharingEnabled, invoice.id, invoice.cloudLinkEnabled, invoice.status]);
 
   const downloadFile = () => {
     if (!exportSource) return;
@@ -164,7 +163,9 @@ export function InvoiceSharePanel({
               </Badge>
             </div>
             <p className="text-muted-foreground">
-              Cloud invoices have a link by default. Anyone with the link can view the saved invoice and download its PDF. Disable it to make the invoice private.
+              {cloudUrl || invoice.status !== "draft"
+                ? "Anyone with the link can view the saved invoice and download its PDF. Disable it to make the invoice private."
+                : "A link is created when you mark the invoice as sent. Anyone with the link can view the saved invoice and download its PDF."}
               {dirty
                 ? " Unsaved edits are not visible until saved."
                 : ""}
@@ -179,7 +180,7 @@ export function InvoiceSharePanel({
                   disabled={cloudBusy || !exportSource?.id}
                   onClick={() => void setCloudSharing(true)}
                 >
-                  {cloudBusy ? "Loading…" : cloudDisabled ? "Enable cloud link" : "Retry cloud link"}
+                  {cloudBusy ? "Loading…" : cloudDisabled ? "Enable cloud link" : cloudError ? "Retry cloud link" : "Create cloud link now"}
                 </Button>
                 {cloudError ? (
                   <p className="text-xs text-destructive">{cloudError}</p>
@@ -240,8 +241,8 @@ export function InvoiceSharePanel({
             {!token ? (
               <p className="text-muted-foreground">
                 {dirty
-                  ? "Save your changes to generate a link."
-                  : "Save once to generate a shareable link."}
+                  ? "Save your changes, then mark the invoice as sent to create a link."
+                  : "A link is created when you mark the invoice as sent."}
               </p>
             ) : (
               <div className="flex flex-wrap items-center gap-2">

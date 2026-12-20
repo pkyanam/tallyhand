@@ -231,8 +231,8 @@ export function InvoiceEditor({
                 disabled={readOnly}
               />
               <span>
-                Enable cloud invoice link when stored online. Anyone with the
-                link can view the saved invoice and download its PDF.
+                Create a cloud link when this invoice is marked as sent. Anyone
+                with the link can view the invoice and download its PDF.
               </span>
             </label>
           ) : null}

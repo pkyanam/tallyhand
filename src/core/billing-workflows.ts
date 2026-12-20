@@ -8,6 +8,7 @@
  * SQLite, where one process owns the file and `exclusively` closes the race.
  */
 import type { ID, Invoice, InvoiceLineItem, Task, Expense } from "./entities";
+import { newInvoicePublicToken } from "./id";
 import type { InvoiceCreateInput, StorageProvider } from "./storage";
 import {
   allowedEntryPatch, allowedInvoicePatch, assertDeletable, assertEntryRemovable, assertNumberFree,
@@ -132,7 +133,11 @@ export function sendInvoice(provider: StorageProvider, id: ID): Promise<void> {
     const invoice = await provider.getInvoice(id);
     if (!invoice) throw Object.assign(new Error("invoice not found"), { status: 404 });
     await assertSendable(provider, invoice);
-    if (invoice.status === "draft") await provider.markInvoiceSent(invoice);
+    if (invoice.status !== "draft") return;
+    if (!invoice.publicToken && invoice.cloudLinkEnabled !== false) {
+      await provider.updateInvoice(id, { publicToken: newInvoicePublicToken() });
+    }
+    await provider.markInvoiceSent(invoice);
   });
 }
 

@@ -13,6 +13,7 @@ export const runtime = "nodejs";
 /**
  * Mark an invoice sent. Idempotent: flips status to "sent" and marks every
  * task/expense referenced by its line items as billed. Safe to retry.
+ * Creates the public link unless the invoice is private. Emails no one.
  * Refused (409) when any of that work is on another invoice.
  * `?dry_run=true` returns what would change without mutating. Dry-run
  * responses are never stored under an Idempotency-Key.
@@ -47,7 +48,9 @@ async function POSTHandler(
     return withIdempotency(req, () => withBillingErrors(async () => {
       await sendInvoice(provider, params.id);
       const updated = await provider.getInvoice(params.id);
-      return ok(updated ? await withInvoiceLinks(updated) : updated);
+      // First moment the client should see it: create the public link, unless
+    // the owner turned links off. A repeated send returns the same link.
+    return ok(updated ? await withInvoiceLinks(updated, updated.cloudLinkEnabled !== false) : updated);
     }));
   });
 }

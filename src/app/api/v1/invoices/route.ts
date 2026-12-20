@@ -5,7 +5,7 @@ import { badRequest, conflict, created, notFound, paginated, parsePagination } f
 import { withIdempotency } from "../_lib/idempotency";
 import { invoiceCreateSchema, type InvoiceCreate } from "@/server/validation";
 import { withInvoiceLinks } from "@/server/invoice-links";
-import { newId, newInvoicePublicToken } from "@/core/id";
+import { newId } from "@/core/id";
 import { computeDueDate, invoiceTotals } from "@/core/invoice";
 import { priceLine } from "@/core/pricing";
 import { createDraftInvoice } from "@/core/billing-workflows";
@@ -27,7 +27,7 @@ const SORT_FIELDS = ["issueDate", "dueDate", "total", "invoiceNumber", "createdA
 
 /**
  * Fill server-side defaults for an invoice create: line-item ids/amounts,
- * subtotal/total, status, and public token. Agents may omit anything the
+ * subtotal/total and status. Agents may omit anything the
  * server can derive — send line items and we do the math.
  */
 async function buildInvoiceInput(
@@ -65,7 +65,8 @@ async function buildInvoiceInput(
     subtotal: input.subtotal ?? subtotal,
     total: input.total ?? total,
     ...(input.notes ? { notes: input.notes } : {}),
-    publicToken: input.publicToken ?? newInvoicePublicToken(),
+    ...(input.publicToken ? { publicToken: input.publicToken } : {}),
+    // Permission to share, not a link: the link is created on send.
     cloudLinkEnabled: input.cloudLinkEnabled ?? true,
     // -- localization / payment fields (fall back to settings defaults) --
     currency: input.currency ?? settings.invoice.defaultCurrency,
@@ -162,7 +163,7 @@ async function POSTHandler(req: Request) {
     }
     const input = await buildInvoiceInput(provider, parsed.data);
     return withBillingErrors(async () =>
-      created(await withInvoiceLinks(await createDraftInvoice(provider, input), true)));
+      created(await withInvoiceLinks(await createDraftInvoice(provider, input))));
   });
 }
 
