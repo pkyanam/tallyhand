@@ -3,7 +3,7 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { z } from "zod";
-import { TallyhandMcpServer } from "../src/mcp-server.js";
+import { keepSpelling, TallyhandMcpServer } from "../src/mcp-server.js";
 import { settingsPatchSchema } from "../src/settings-schema.js";
 import { createMcpServer } from "../src/mcp.js";
 import type { Api } from "../src/commands.js";
@@ -42,6 +42,7 @@ describe("wire auth descriptors", () => {
     try { current = createMcpServer(new Proxy({}, { get: () => async () => null }) as Api); }
     finally { spy.mockRestore(); }
     const [before, after] = await Promise.all([wireCatalog(reference), wireCatalog(current)]);
+    keepSpelling(before); // The only other intended difference; catalog-contract.test.ts pins the exact text.
     expect(before).toHaveLength(92);
     expect(after).toHaveLength(92);
     for (let index = 0; index < before.length; index++) {
@@ -65,6 +66,7 @@ describe("wire auth descriptors", () => {
     for (const server of [standard, extended]) server.registerTool("fixture", config, async () => ({ content: [] }));
     extended.installToolCatalog();
     const [before, after] = await Promise.all([wireCatalog(standard), wireCatalog(extended)]);
+    keepSpelling(before);
     expect(after[0].securitySchemes).toEqual(schemes);
     const { securitySchemes: _auth, ...unchanged } = after[0];
     expect(unchanged).toEqual(before[0]);

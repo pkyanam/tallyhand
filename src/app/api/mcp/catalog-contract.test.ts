@@ -59,6 +59,21 @@ describe("complete MCP catalog and settings dispatch", () => {
       expect(result.structuredContent.data).toMatchObject({ dryRun: true, valid: true, patch });
     });
   }
+  it("spells tool schemas the way agents already accept, whatever zod prints", async () => {
+    const { result } = await rpc(await POST(request("tools/list", {}, "2025-11-25")));
+    const typeLists: string[] = [];
+    const emailPatterns = new Set<string>();
+    const walk = (value: unknown, path: string): void => {
+      if (!value || typeof value !== "object") return;
+      const node = value as Record<string, unknown>;
+      if (Array.isArray(node.type)) typeLists.push(path);
+      if (node.format === "email") emailPatterns.add(String(node.pattern));
+      for (const [key, child] of Object.entries(node)) walk(child, `${path}/${key}`);
+    };
+    for (const tool of result.tools) walk(tool, tool.name);
+    expect(typeLists).toEqual([]);
+    expect([...emailPatterns]).toEqual([String.raw`^(?!\.)(?!.*\.\.)([A-Za-z0-9_'+\-\.]*)[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$`]);
+  });
   it("returns the same catalog for read-only and write-enabled OAuth grants", async () => {
     const full = await rpc(await POST(request("tools/list", {}, "2025-11-25")));
     verify.mockResolvedValue({ userId: "user_catalog_fixture", clientId: "client_fixture", scopes: ["tally:read"] });

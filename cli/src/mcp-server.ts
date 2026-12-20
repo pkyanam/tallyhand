@@ -31,6 +31,35 @@ export function toolInput<T extends z.ZodRawShape>(shape: T) {
   return schema;
 }
 
+/** The email pattern agents have always been shown. zod 4.6 prints an equivalent one. */
+const EMAIL_PATTERN = String.raw`^(?!\.)(?!.*\.\.)([A-Za-z0-9_'+\-\.]*)[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$`;
+
+/**
+ * JSON Schema for a published tool, in the spelling agents already accept. From
+ * zod 4.5 a union of plain types prints as `"type": ["string", "number"]`, which
+ * not every agent platform is known to accept, and 4.6 reworded the email pattern.
+ * Both mean the same as before, so keep the old text. Validation still uses zod's
+ * own rules. This edits the output because zod joins the types after `override`.
+ */
+function publishedSchema(schema: z.ZodType, io: "input" | "output"): Record<string, unknown> {
+  const json = z.toJSONSchema(schema, { io,
+    override: ({ zodSchema, jsonSchema }) => { if (enforcedOnly.has(zodSchema)) delete jsonSchema.additionalProperties; } }) as Record<string, unknown>;
+  keepSpelling(json);
+  return json;
+}
+
+/** Rewrites the two spellings described above, in place. */
+export function keepSpelling(node: unknown): void {
+  if (!node || typeof node !== "object") return;
+  const schema = node as Record<string, unknown>;
+  if (Array.isArray(schema.type)) {
+    schema.anyOf = schema.type.map(type => ({ type }));
+    delete schema.type;
+  }
+  if (schema.format === "email" && schema.pattern === z.regexes.email.source) schema.pattern = EMAIL_PATTERN;
+  Object.values(schema).forEach(keepSpelling);
+}
+
 export class TallyhandMcpServer extends McpServer {
   private readonly catalog: Array<() => Record<string, unknown>> = [];
 
@@ -43,9 +72,8 @@ export class TallyhandMcpServer extends McpServer {
         name,
         title: registered.title,
         description: registered.description,
-        inputSchema: registered.inputSchema ? z.toJSONSchema(registered.inputSchema as z.ZodType, { io: "input",
-          override: ({ zodSchema, jsonSchema }) => { if (enforcedOnly.has(zodSchema)) delete jsonSchema.additionalProperties; } }) : { type: "object", properties: {} },
-        ...(registered.outputSchema ? { outputSchema: z.toJSONSchema(registered.outputSchema as z.ZodType, { io: "output" }) } : {}),
+        inputSchema: registered.inputSchema ? publishedSchema(registered.inputSchema as z.ZodType, "input") : { type: "object", properties: {} },
+        ...(registered.outputSchema ? { outputSchema: publishedSchema(registered.outputSchema as z.ZodType, "output") } : {}),
         annotations: registered.annotations,
         icons: registered.icons,
         execution: registered.execution,
