@@ -1,17 +1,20 @@
-/** Only the configured issuer's canonical CLI authorization request may continue. */
+/** A path on this site, or "/" for anything that could leave it. */
 export function safeLocalNext(value?: string): string {
   if (typeof value !== "string" || !value || !value.startsWith("/") || value.startsWith("//") || /[\\\r\n]/.test(value)) return "/";
   try {
     const decoded = decodeURIComponent(value);
     if (decoded.startsWith("//") || /[\\\r\n]/.test(decoded)) return "/";
     const url = new URL(value, "https://local.invalid");
-    if (url.origin !== "https://local.invalid") return "/";
+    // Dot segments collapse here: "/.//evil.test" resolves to "//evil.test",
+    // which a browser would read as another site.
+    if (url.origin !== "https://local.invalid" || url.pathname.startsWith("//")) return "/";
     return url.pathname + url.search;
   } catch { return "/"; }
 }
 export class OAuthContinuationError extends Error {
   constructor(readonly code: string) { super("Invalid OAuth continuation"); this.name = "OAuthContinuationError"; }
 }
+/** Only the configured issuer's canonical CLI authorization request may continue. */
 export function validateOAuthContinuation(value: string, origin: string, issuer: string, authorizationEndpoint: string): string {
   let endpoint: URL, trusted: URL, url: URL;
   try { endpoint = new URL(authorizationEndpoint); trusted = new URL(issuer); url = new URL(value); }

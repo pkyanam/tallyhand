@@ -7,8 +7,8 @@
  *    invited by an admin), store a single-use hashed token (15 min expiry),
  *    link via SMTP or — when no SMTP is configured — print it to the server
  *    logs (the standard self-host fallback; the operator forwards it).
- * 2. `GET /api/auth/builtin/verify?token=…` → validates, marks used,
- *    sets the `tally_session` cookie: `base64url({uid,exp}).base64url(sig)`,
+ * 2. `GET /api/auth/builtin/verify?token=…` → claims the token in one
+ *    statement (so it works once, even for simultaneous requests), sets the `tally_session` cookie: `base64url({uid,exp}).base64url(sig)`,
  *    HMAC-SHA256 over `BUILTIN_AUTH_SECRET`, 30-day expiry.
  * 3. `resolveUserId()` verifies that cookie on every request.
  *
@@ -87,12 +87,13 @@ type PgPool = {
 
 let pool: PgPool | null = null;
 
-function getPool(): PgPool {
+async function getPool(): Promise<PgPool> {
   if (pool) return pool;
   const url = process.env.DATABASE_URL;
   if (!url) throw new Error("TALLY_AUTH=builtin requires DATABASE_URL");
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const { Pool } = require("pg") as typeof import("pg");
+  // Dynamic import (not require), as in api-tokens.ts: keeps pg out of the
+  // static graph and lets tests replace it.
+  const { Pool } = (await import("pg")) as typeof import("pg");
   pool = new Pool({ connectionString: url }) as unknown as PgPool;
   return pool;
 }
@@ -110,12 +111,12 @@ function toUser(row: DbRow): BuiltinUserRow {
 }
 
 export async function getBuiltinUserById(id: string): Promise<BuiltinUserRow | null> {
-  const { rows } = await getPool().query(`SELECT * FROM builtin_users WHERE id = $1`, [id]);
+  const { rows } = await (await getPool()).query(`SELECT * FROM builtin_users WHERE id = $1`, [id]);
   return rows[0] ? toUser(rows[0]) : null;
 }
 
 export async function getBuiltinUserByEmail(email: string): Promise<BuiltinUserRow | null> {
-  const { rows } = await getPool().query(
+  const { rows } = await (await getPool()).query(
     `SELECT * FROM builtin_users WHERE lower(email) = lower($1)`,
     [email],
   );
@@ -123,7 +124,7 @@ export async function getBuiltinUserByEmail(email: string): Promise<BuiltinUserR
 }
 
 export async function listBuiltinUsers(): Promise<BuiltinUserRow[]> {
-  const { rows } = await getPool().query(
+  const { rows } = await (await getPool()).query(
     `SELECT * FROM builtin_users ORDER BY created_at ASC`,
   );
   return rows.map(toUser);
@@ -135,7 +136,7 @@ async function createBuiltinUser(
 ): Promise<BuiltinUserRow> {
   const now = Date.now();
   const id = newId("usr");
-  const { rows } = await getPool().query(
+  const { rows } = await (await getPool()).query(
     `INSERT INTO builtin_users (id, email, name, role, disabled, created_at, updated_at)
      VALUES ($1, $2, NULL, $3, FALSE, $4, $4) RETURNING *`,
     [id, email, role, now],
@@ -163,14 +164,14 @@ export async function updateBuiltinUser(
     params.push(patch.name);
   }
   params.push(id);
-  await getPool().query(
+  await (await getPool()).query(
     `UPDATE builtin_users SET ${sets.join(", ")} WHERE id = $${i}`,
     params,
   );
 }
 
 export async function deleteBuiltinUser(id: string): Promise<void> {
-  await getPool().query(`DELETE FROM builtin_users WHERE id = $1`, [id]);
+  await (await getPool()).query(`DELETE FROM builtin_users WHERE id = $1`, [id]);
 }
 
 // -- magic links ------------------------------------------------------------
@@ -179,48 +180,45 @@ function hashToken(token: string): string {
   return createHash("sha256").update(token, "utf8").digest("hex");
 }
 
-export interface MagicLinkResult {
-  user: BuiltinUserRow;
-  /** The one-time URL. Emailed when SMTP is configured, otherwise logged. */
-  url: string;
-  /** True when the link was emailed; false when it was printed to logs. */
-  emailed: boolean;
+/** The canonical form of a plausible email address, or null. */
+export function normalizeEmail(email: string): string | null {
+  const normalized = email.trim().toLowerCase();
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized) ? normalized : null;
+}
+
+/** Whether login links go out by email. Depends on configuration only, never on an account. */
+export function magicLinksAreEmailed(): boolean {
+  return Boolean(process.env.SMTP_HOST);
 }
 
 /**
- * Request a login link for `email`. Creates the user on first sight (the
- * very first user becomes admin). Returns the link; the caller decides
- * delivery. Throws on invalid email.
+ * Send a login link to `normalized` (see `normalizeEmail`) if it may sign in.
+ * The very first user is created here as admin. Unknown and disabled addresses
+ * are ignored in silence: nothing is returned, so no caller can tell a visitor
+ * which addresses have accounts.
  */
-export async function requestMagicLink(email: string): Promise<MagicLinkResult> {
-  const normalized = email.trim().toLowerCase();
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized)) {
-    throw new Error("Invalid email address");
-  }
+export async function requestMagicLink(normalized: string): Promise<void> {
+  const base = (process.env.APP_BASE_URL ?? "").replace(/\/+$/, "");
+  if (!base) throw new Error("TALLY_AUTH=builtin requires APP_BASE_URL");
   let user = await getBuiltinUserByEmail(normalized);
   if (!user) {
     const existing = await listBuiltinUsers();
-    if (existing.length === 0) {
-      // Bootstrap: the very first user becomes admin.
-      user = await createBuiltinUser(normalized, "admin");
-    } else {
-      // Everyone else must be invited by an admin first (the admin UI
-      // creates the user row with the intended role).
-      throw new Error("No account for this email — ask an admin to invite you");
-    }
+    // Everyone but the first user must be invited by an admin (the admin UI
+    // creates the user row with the intended role).
+    if (existing.length > 0) return;
+    // Bootstrap: the very first user becomes admin.
+    user = await createBuiltinUser(normalized, "admin");
   }
-  if (user.disabled) throw new Error("This account is disabled");
+  if (user.disabled) return;
 
   const token = randomBytes(32).toString("hex");
   const now = Date.now();
-  await getPool().query(
+  await (await getPool()).query(
     `INSERT INTO builtin_login_tokens (id, user_id, token_hash, expires_at, used_at, created_at)
      VALUES ($1, $2, $3, $4, NULL, $5)`,
     [newId("mlt"), user.id, hashToken(token), now + MAGIC_LINK_TTL_MS, now],
   );
 
-  const base = (process.env.APP_BASE_URL ?? "").replace(/\/+$/, "");
-  if (!base) throw new Error("TALLY_AUTH=builtin requires APP_BASE_URL");
   const url = `${base}/api/auth/builtin/verify?token=${token}`;
 
   const emailed = await sendMagicLinkEmail(normalized, url);
@@ -228,29 +226,25 @@ export async function requestMagicLink(email: string): Promise<MagicLinkResult> 
     // Standard self-host fallback: no SMTP configured → print to server logs.
     console.log(`[tallyhand] Login link for ${normalized}: ${url}`);
   }
-  return { user, url, emailed };
 }
 
-/** Validate a magic token (single-use, 15 min). Returns the user or null. */
-export async function consumeMagicToken(token: string): Promise<BuiltinUserRow | null> {
+/**
+ * Use up a magic token (single-use, 15 min). Returns its user's id or null.
+ *
+ * Checks and claims in one statement. Postgres locks the row for the first
+ * request and re-tests `used_at IS NULL` for any other that was waiting, so
+ * exactly one request gets the row back.
+ */
+export async function consumeMagicToken(token: string): Promise<string | null> {
   if (!token) return null;
-  const now = Date.now();
-  const { rows } = await getPool().query(
-    `SELECT t.*, u.disabled AS user_disabled FROM builtin_login_tokens t
-     JOIN builtin_users u ON u.id = t.user_id
-     WHERE t.token_hash = $1`,
-    [hashToken(token)],
+  const { rows } = await (await getPool()).query(
+    `UPDATE builtin_login_tokens SET used_at = $1
+     WHERE token_hash = $2 AND used_at IS NULL AND expires_at > $1
+       AND user_id IN (SELECT id FROM builtin_users WHERE NOT disabled)
+     RETURNING user_id`,
+    [Date.now(), hashToken(token)],
   );
-  const row = rows[0];
-  if (!row) return null;
-  if (row.used_at != null || Number(row.expires_at) <= now || row.user_disabled) {
-    return null;
-  }
-  await getPool().query(`UPDATE builtin_login_tokens SET used_at = $1 WHERE id = $2`, [
-    now,
-    row.id,
-  ]);
-  return getBuiltinUserById(dbStr(row, "user_id"));
+  return rows[0] ? dbStr(rows[0], "user_id") : null;
 }
 
 async function sendMagicLinkEmail(to: string, url: string): Promise<boolean> {

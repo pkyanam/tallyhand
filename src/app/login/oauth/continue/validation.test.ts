@@ -10,7 +10,7 @@ describe("OAuth continuation", () => {
     expect(()=>validateOAuthContinuation(request().toString(),origin,issuer,"https://evil.test/oauth/authorize")).toThrow();
   });
   it("preserves local next and rejects external and encoded browser redirects", () => {
-    for (const next of ["https://evil.test","//evil.test","/%2fevil.test","/\\evil.test","/%5cevil.test","/foo%0d%0aLocation:evil"]) expect(safeLocalNext(next)).toBe("/");
+    for (const next of ["https://evil.test","//evil.test","/%2fevil.test","/\\evil.test","/%5cevil.test","/foo%0d%0aLocation:evil","/.//evil.test","/..//evil.test","/%2e//evil.test","/a/..//evil.test"]) expect(safeLocalNext(next)).toBe("/");
     expect(safeLocalNext("/login/oauth/continue?authorization_url=abc")).toBe("/login/oauth/continue?authorization_url=abc");
   });
 });
