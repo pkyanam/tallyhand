@@ -19,6 +19,8 @@ export interface AcceptedInput {
    * checks the body, or pass "route" when the route reads it itself and calls `bodyProblem`.
    */
   body?: readonly string[] | "route";
+  /** The route also takes a bare JSON array (bulk routes: `{ items: [...] }` or `[...]`). */
+  bareArray?: boolean;
 }
 
 const plain = (name: string) => name.toLowerCase().replace(/[-_]/g, "");
@@ -39,6 +41,58 @@ type Problem = { message: string; details: object[] };
 const refuse = (message: string, field: string, reason: string): Problem => ({ message, details: [{ code: "unsupported_input", field, reason }] });
 const misplaced = (flag: string, where: string, hasPreview: boolean) =>
   refuse(misplacedPreview(flag, where, hasPreview), flag, hasPreview ? "Use the query parameter dry_run=true" : "This operation has no preview");
+
+/**
+ * The first field named twice in one JSON object, if any. JSON.parse keeps the
+ * last value, so `{"dryRun":true,"dryRun":false}` would act on the last one.
+ */
+export function repeatedField(text: string): string | undefined {
+  const objects: Array<Set<string> | null> = []; // null: inside an array
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === "{") objects.push(new Set());
+    else if (c === "[") objects.push(null);
+    else if (c === "}" || c === "]") objects.pop();
+    else if (c === '"') {
+      let end = i + 1;
+      while (end < text.length && text[end] !== '"') end += text[end] === "\\" ? 2 : 1;
+      const keys = objects.at(-1);
+      // A string is a key when the next character that is not white space is a colon.
+      if (keys && /^\s*:/.test(text.slice(end + 1, end + 64))) {
+        const key = JSON.parse(text.slice(i, end + 1)) as string;
+        if (keys.has(key)) return key;
+        keys.add(key);
+      }
+      i = end;
+    }
+  }
+  return undefined;
+}
+
+const describe = (value: unknown) =>
+  value === null ? "null" : Array.isArray(value) ? "a JSON array" : typeof value === "string" ? "a JSON string" : `the ${typeof value} ${JSON.stringify(value)}`;
+const SEND_OBJECT = "Send a JSON object with Content-Type: application/json. In an MCP workspace tool, pass body as an object, not a string.";
+
+/**
+ * A request body that is present must be one JSON object (or, where the route
+ * says so, an array). Anything else used to be read as "no body", so a broken
+ * preview became a real run over everything: the defaults on these routes.
+ */
+export async function bodyShapeProblem(req: Request, bareArray = false): Promise<Problem | { body: unknown } | null> {
+  const text = await req.clone().text();
+  if (text.trim() === "") return null;
+  let body: unknown;
+  try { body = JSON.parse(text); }
+  catch (error) {
+    return refuse(`Nothing was done: the request body is not valid JSON (${error instanceof Error ? error.message : "unreadable"}). ${SEND_OBJECT}`, "body", "Send a JSON object");
+  }
+  if (!body || typeof body !== "object" || (Array.isArray(body) && !bareArray)) {
+    return refuse(`Nothing was done: the request body is ${describe(body)}, not a JSON object${bareArray ? " or array" : ""}. ${SEND_OBJECT}`, "body", "Send a JSON object");
+  }
+  const twice = repeatedField(text);
+  if (twice !== undefined) return refuse(`Nothing was done: the request body names "${twice}" more than once. Send each field once.`, twice, "Send each field once");
+  return { body };
+}
 
 /** The same check for a body a route has already parsed. `fields` undefined: look for preview flags only. */
 export function bodyProblem(body: unknown, fields: readonly string[] | undefined, preview: AcceptedInput["preview"] = false): Problem | null {
@@ -83,9 +137,12 @@ export async function inputProblem(req: Request, accepted: AcceptedInput = {}): 
 
   for (const name of req.headers.keys()) if (isPreviewFlag(name.replace(/^x-/, ""))) return misplaced(name, "headers", hasPreview);
 
+  // A route that reads the body itself (bounded or signed) checks its shape itself.
   if (accepted.body === "route") return null;
+  const shape = await bodyShapeProblem(req, accepted.bareArray);
+  if (shape && "message" in shape) return shape;
   const fields = accepted.body ?? (req.method === "DELETE" ? [] : undefined);
-  return bodyProblem(await req.clone().json().catch(() => null), fields, accepted.preview);
+  return bodyProblem(shape?.body ?? null, fields, accepted.preview);
 }
 
 /** 400 naming what would have been ignored, or null when the request may proceed. */

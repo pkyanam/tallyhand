@@ -19,7 +19,7 @@ export const runtime = "nodejs";
  * Idempotency-Key, so a retried batch never double-creates.
  */
 async function POSTHandler(req: Request) {
-  const authErr = await requireApiOrSession(req, { body: ["items"] });
+  const authErr = await requireApiOrSession(req, { body: ["items"], bareArray: true });
   if (authErr) return authErr;
   return withIdempotency(req, async () => {
     const body: unknown = await req.json().catch(() => null);

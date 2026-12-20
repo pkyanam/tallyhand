@@ -84,6 +84,27 @@ describe("every route that changes state", () => {
     expect(count).toBeGreaterThan(45);
   });
 
+  it("refuses a body that is not a JSON object, so that nothing is done with defaults", async () => {
+    // These parse their own body with a strict schema (a bounded upload, public share forms, admin) and say so in their own words.
+    const ownParser = (path: string) => /^\/api\/(share\/|admin\/|v1\/data$|v1\/oauth-clients$)/.test(path);
+    // Bulk routes also take a bare array of items, and say so.
+    const bulk = (path: string) => /\/bulk$/.test(path);
+    const count = await eachWrite(async (handler, path, method) => {
+      const bodies: Array<[string, string?]> = [
+        ['{"a":1,}'], ["{'a': 1}"], ["a=1&b=2", "application/x-www-form-urlencoded"], ['"{\\"a\\":1}"'],
+        ["null"], ["true"], ["7"], ['{"a":1,"a":2}'], ...(bulk(path) ? [] : [["[{}]"]] as Array<[string]>),
+      ];
+      for (const [body, type] of bodies) {
+        resetRateLimitsForTests();
+        const res = await handler(makeRequest(path, { method, body, headers: { "x-tallyhand-sync": "1", "Idempotency-Key": `raw-${++calls}`, "content-type": type ?? "application/json" } }), context);
+        const result = await readJson(res), label = `${method} ${path} ${body} -> ${said(result)}`;
+        expect(result.status, label).toBe(400);
+        if (!ownParser(path)) expect(said(result), label).toMatch(/nothing was done/i);
+      }
+    });
+    expect(count).toBeGreaterThan(45);
+  });
+
   it("refuses an unknown query parameter or body field by name", async () => {
     await eachWrite(async (handler, path, method) => {
       resetRateLimitsForTests();
@@ -185,6 +206,12 @@ describe("over MCP", () => {
       expect((await api.getInvoice(invoice.id)).data.status, JSON.stringify(misplaced)).toBe("draft");
     }
     expect((await tool("request_workspace_manage", { ...send, dryRun: true })).text).toContain('"dryRun":true');
+    expect((await api.getInvoice(invoice.id)).data.status).toBe("draft");
+    // A body passed as a JSON string is the common agent mistake: refused by name, never parsed and guessed at.
+    for (const operation of [send, { operationId: "post_dunning_run" }]) {
+      const result = await tool("request_workspace_manage", { ...operation, body: JSON.stringify({ dryRun: true }) });
+      expect([result.isError, result.text], operation.operationId).toEqual([true, expect.stringMatching(/pass body as an object, not a string/i)]);
+    }
     expect((await api.getInvoice(invoice.id)).data.status).toBe("draft");
     // A reminder run reads its flag from the body too; there it must be a real boolean.
     for (const body of [{ dryRun: "true" }, { dryRun: 1 }]) {

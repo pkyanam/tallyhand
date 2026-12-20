@@ -626,6 +626,31 @@ describe.each(["convex", "sqlite"] as const)("overdue runs on %s", (kind) => {
       expect(await total(id)).toBe(125);
     });
 
+    it("does nothing at all when the body cannot be read as the object it was meant to be", async () => {
+      await w.fees();
+      const named = await w.sent(100), bystander = await w.sent(100);
+      w.at(feeDue(5) + DAY);
+      const ids = JSON.stringify([named]);
+      const bodies: Array<[string, Record<string, string>?]> = [
+        [`{"dryRun":true,"invoiceIds":${ids},}`], [`{'dryRun': True, 'invoiceIds': ${ids}}`], [`{dryRun:true}`],
+        [`dryRun=true&invoiceIds=${named}`, { "content-type": "application/x-www-form-urlencoded" }],
+        [JSON.stringify(JSON.stringify({ dryRun: true, invoiceIds: [named] }))], [`[{"dryRun":true,"invoiceIds":${ids}}]`],
+        ["null"], ["true"], ["42"], [`"x"`], [`{"invoiceIds":${ids},"invoiceIds":[]}`], [`{"dryRun":true,"dryRun":false}`],
+        [`{"invoiceIds":"${named}"}`], [`{"invoiceIds":{"0":"${named}"}}`], [`{"invoiceIds":[1]}`], [`{"invoiceIds":[null]}`],
+      ];
+      for (const [body, headers] of bodies) {
+        const reply = await w.call(body, "", headers);
+        expect([reply.status, reply.error?.message], body).toEqual([400, expect.stringMatching(/Nothing was done|invoiceIds must be/)]);
+      }
+      for (const id of [named, bystander]) {
+        const invoice = await w.invoice(id);
+        expect([invoice.total, invoice.overdueNotifiedAt, invoice.reminderLog]).toEqual([100, undefined, undefined]);
+      }
+      // An absent or empty body is the documented way to check every invoice.
+      expect((await w.call("", "?dry_run=true")).data.invoices).toHaveLength(2);
+      expect((await w.call("   ", "?dry_run=true")).data.invoices).toHaveLength(2);
+    });
+
     it("refuses an empty list of invoices instead of running all of them", async () => {
       const id = await w.sent(100);
       w.at(DUE + 8 * DAY);

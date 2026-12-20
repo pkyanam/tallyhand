@@ -92,8 +92,10 @@ export async function openWorkspace(kind: "convex" | "sqlite") {
       return invoice.id;
     },
     invoice: async (id: string) => (await provider.getInvoice(id))!,
-    async call(body: object = {}, query = "") {
-      const { status, body: reply } = await readJson(await runRoute(makeRequest(`/api/v1/dunning/run${query}`, { method: "POST", body: jsonBody(body) })));
+    /** `body` as an object is sent as JSON; as a string it is sent exactly as written. */
+    async call(body: object | string = {}, query = "", headers?: Record<string, string>) {
+      const { status, body: reply } = await readJson(await runRoute(makeRequest(`/api/v1/dunning/run${query}`,
+        { method: "POST", body: typeof body === "string" ? body : jsonBody(body), headers })));
       return { status, data: (reply as { data?: RunBody } | null)?.data as RunBody, error: (reply as { error?: { message: string } } | null)?.error };
     },
     async run(body: object = {}) {

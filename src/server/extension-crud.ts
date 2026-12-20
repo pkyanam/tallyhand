@@ -216,7 +216,7 @@ export function defineExtensionCrud<
   }
 
   async function bulkCreate(req: Request): Promise<Response> {
-    const authErr = await requireApiOrSession(req, { body: ["items"] });
+    const authErr = await requireApiOrSession(req, { body: ["items"], bareArray: true });
     if (authErr) return authErr;
     return withIdempotency(req, async () => {
       const body: unknown = await req.json().catch(() => null);

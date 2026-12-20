@@ -37,6 +37,10 @@ export async function requestOperation(api: Api, input: unknown, scope: Workspac
   const capabilities = await api.capabilities();
   const operation = capabilities.operations?.find((item: any) => item.operationId === args.operationId);
   if (!operation) throw new Error("Unknown operationId; inspect capabilities.operations");
+  // A JSON-encoded string is the usual slip. Parsing it would guess at what was meant, so say how to send it.
+  if (args.body !== undefined && (args.body === null || typeof args.body !== "object")) {
+    throw new Error(`body is ${typeof args.body === "string" ? "a string" : JSON.stringify(args.body)}; nothing was sent. Pass body as an object, not a string: for example "body": {"invoiceIds": ["inv_..."]}.`);
+  }
   if (args.dryRun === true && !operation.dryRun) throw new Error(`${args.operationId} has no preview; nothing was sent. Check the request with the user, then repeat it without dryRun to perform it.`);
   const requiredScope = args.dryRun === true ? operation.dryRunRequiredScope ?? operation.requiredScope : operation.requiredScope;
   const allowedNow = args.dryRun === true ? operation.dryRunAllowedNow ?? operation.allowedNow : operation.allowedNow;
