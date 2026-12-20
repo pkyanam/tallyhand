@@ -5,6 +5,7 @@
  */
 import { NextResponse } from "next/server";
 import { resolveUserId } from "@/lib/auth/session";
+import { bodyProblem, inputProblem } from "@/server/request-input";
 import { getShareDeps } from "@/lib/share/server-deps";
 import { createShareLink, CreateShareSchema } from "@/lib/share/service";
 
@@ -42,12 +43,16 @@ export async function POST(req: Request) {
   } catch {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+  const problem = await inputProblem(req, { body: "route" });
+  if (problem) return NextResponse.json({ error: problem.message }, { status: 400 });
   let body: unknown;
   try {
     body = await req.json();
   } catch {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
+  const ignored = bodyProblem(body, ["type", "target", "expiresInDays"]);
+  if (ignored) return NextResponse.json({ error: ignored.message }, { status: 400 });
   const parsed = CreateShareSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(

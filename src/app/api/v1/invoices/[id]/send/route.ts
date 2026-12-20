@@ -23,7 +23,7 @@ async function POSTHandler(
   req: Request,
   { params }: { params: { id: string } },
 ) {
-  const authErr = await requireApiOrSession(req);
+  const authErr = await requireApiOrSession(req, { preview: true, body: [] });
   if (authErr) return authErr;
   const provider = getServerProvider();
   const invoice = await provider.getInvoice(params.id);

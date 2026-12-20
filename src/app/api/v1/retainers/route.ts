@@ -24,7 +24,7 @@ const TYPES: RetainerType[] = ["prepaid-hours", "monthly-fee"];
 const SORT_FIELDS = ["startDate", "name", "createdAt"] as const;
 
 async function GETHandler(req: Request) {
-  const authErr = await requireApiOrSession(req);
+  const authErr = await requireApiOrSession(req, { query: ["limit", "cursor", "sort", "clientId", "status", "type"] });
   if (authErr) return authErr;
   const { limit, cursor } = parsePagination(req);
   const provider = asRetainers(getServerProvider());

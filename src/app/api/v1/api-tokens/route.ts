@@ -14,6 +14,7 @@ import { effectiveAuth } from "@/lib/mode";
 import { requireSessionUserId } from "@/lib/auth/session";
 import { createApiToken, listApiTokens } from "@/lib/auth/api-tokens";
 import { badRequest, created, json, notFound } from "@/server/http";
+import { refuseUnreadInput } from "@/server/request-input";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -45,11 +46,11 @@ export async function GET() {
 export async function POST(req: Request) {
   const s = await session();
   if (s instanceof Response) return s;
-  const body: unknown = await req.json().catch(() => null);
-  const name =
-    body && typeof body === "object" && typeof (body as { name?: unknown }).name === "string"
-      ? (body as { name: string }).name
-      : "";
+  const unread = await refuseUnreadInput(req, { body: ["name"] });
+  if (unread) return unread;
+  const body = (await req.json().catch(() => null)) as { name?: unknown } | null;
+  const name = body?.name ?? "";
+  if (typeof name !== "string") return badRequest("name must be text", [{ field: "name", reason: "Expected text" }]);
   if (name.length > 64) return badRequest("Token name is too long (max 64 chars)");
   const secret = await createApiToken(s.userId, name);
   // The raw token is returned exactly once, here. It is never stored.

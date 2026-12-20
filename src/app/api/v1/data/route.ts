@@ -5,6 +5,7 @@ import { createConvexRequestClient } from "@/lib/db/convex-client";
 import { parseStorage } from "@/lib/mode";
 import { validateCloudBackup, MAX_BACKUP_BYTES } from "@/core/cloud-backup";
 import { withIdempotency } from "../_lib/idempotency";
+import { bodyProblem } from "@/server/request-input";
 
 export const runtime = "nodejs";
 const reply = (data: unknown, status = 200) => Response.json(data, { status, headers: { "Cache-Control": "private, no-store" } });
@@ -23,7 +24,7 @@ export async function GET(req: Request) {
   catch (e) { return failure(e); }
 }
 export async function POST(req: Request) {
-  const denied = await requireApiOrSession(req);
+  const denied = await requireApiOrSession(req, { body: "route" });
   if (denied) return denied;
   const userId = await resolveUserId();
   if ((await getUserRole(userId)) === "viewer") return reply({ error: { message: "Viewers cannot import or reset data." } }, 403);
@@ -43,6 +44,8 @@ export async function POST(req: Request) {
   }
   let body;
   try { body = JSON.parse(text); } catch { return reply({ error: { message: "Invalid JSON." } }, 400); }
+  const ignored = bodyProblem(body, ["action", "expectedRevision", "confirmation", "bundle"]);
+  if (ignored) return reply({ error: { code: "bad_request", ...ignored } }, 400);
   if (!body || !["import", "reset"].includes(body.action) || !Number.isSafeInteger(body.expectedRevision) || body.expectedRevision < 0 || body.confirmation !== (body.action === "import" ? "REPLACE CLOUD DATA" : "RESET CLOUD DATA AND API KEYS"))
     return reply({ error: { message: "Provide an action, current backup revision, and exact confirmation phrase." } }, 400);
   try {

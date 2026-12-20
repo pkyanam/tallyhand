@@ -82,6 +82,8 @@ export interface ExtensionCrudConfig<
   dateField: keyof TItem & string;
   /** Accessors for `?search=`; omitted when the entity has no search. */
   searchAccessors?: Array<(item: TItem) => string | undefined>;
+  /** Query parameters `filter` reads; any other is refused. */
+  filterParams: readonly string[];
   /** Extra query-param filters; runs before search + date range. */
   filter?: (items: TItem[], params: URLSearchParams) => TItem[];
   /** Cross-entity reference checks on create; returns the missing reference or null. */
@@ -139,7 +141,7 @@ export function defineExtensionCrud<
   }
 
   async function list(req: Request): Promise<Response> {
-    const authErr = await requireApiOrSession(req);
+    const authErr = await requireApiOrSession(req, { query: ["limit", "cursor", "sort", "search", "date_from", "date_to", ...config.filterParams] });
     if (authErr) return authErr;
     const provider = getServerProvider();
     const store = resolveStore<() => Promise<TItem[]>>(
@@ -214,7 +216,7 @@ export function defineExtensionCrud<
   }
 
   async function bulkCreate(req: Request): Promise<Response> {
-    const authErr = await requireApiOrSession(req);
+    const authErr = await requireApiOrSession(req, { body: ["items"] });
     if (authErr) return authErr;
     return withIdempotency(req, async () => {
       const body: unknown = await req.json().catch(() => null);
@@ -351,7 +353,7 @@ export function defineExtensionCrud<
     req: Request,
     { params }: { params: { id: string } },
   ): Promise<Response> {
-    const authErr = await requireApiOrSession(req);
+    const authErr = await requireApiOrSession(req, { preview: true });
     if (authErr) return authErr;
     const provider = getServerProvider();
     const getStore = resolveStore<(id: string) => Promise<TItem | undefined>>(

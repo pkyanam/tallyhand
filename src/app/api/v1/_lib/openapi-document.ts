@@ -23,7 +23,10 @@ import { WORKSPACE_PATHS } from "./openapi-workspace";
  *   returns the stored response (200/201) without re-executing.
  * - `?dry_run=true` previews deletes, invoice send/paid, scheduler runs,
  *   and per-schedule runs — nothing is mutated and dry runs never consume
- *   idempotency keys.
+ *   idempotency keys. A preview flag anywhere else is a 400.
+ * - An unknown query parameter or body field is a 400 naming it
+ *   (src/server/request-input.ts): document a parameter here and declare it
+ *   in the route.
  * - Invoice lifecycle is drafts only: create starts as draft (initial
  *   status must be draft/omitted), status changes only via
  *   POST /invoices/{id}/send then POST /invoices/{id}/paid. PATCH
@@ -352,7 +355,7 @@ export const OPENAPI_V1 = {
             name: "includeArchived",
             in: "query",
             schema: { type: "boolean" },
-            description: "Alias: include_archived.",
+            description: "False hides archived projects; they are listed by default. Alias: include_archived.",
           },
           {
             name: "sort",
@@ -960,8 +963,9 @@ export const OPENAPI_V1 = {
         summary: "Create a recurring schedule",
         description:
           "mode=fixed generates a draft invoice each run; mode=unbilled " +
-          "sweeps unbilled tasks/expenses for the client into a draft.",
-        parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }],
+          "sweeps unbilled tasks/expenses for the client into a draft. " +
+          "Supports ?dry_run=true, which validates without creating.",
+        parameters: [{ $ref: "#/components/parameters/DryRun" }, { $ref: "#/components/parameters/IdempotencyKey" }],
         requestBody: {
           required: true,
           content: {
@@ -1283,7 +1287,8 @@ export const OPENAPI_V1 = {
         schema: { type: "boolean" },
         description:
           "Preview only: returns what would happen without mutating. " +
-          "Dry runs never consume idempotency keys.",
+          "Dry runs never consume idempotency keys. Any other spelling or place " +
+          "for this flag is refused with 400.",
       },
       IdempotencyKey: {
         name: "Idempotency-Key",

@@ -49,6 +49,9 @@ async function validateClientProjectRefs(
   return null;
 }
 
+/** These lists include archived records unless a caller says `includeArchived=false`. */
+const hidesArchived = (params: URLSearchParams) => aliasedParam(params, "includeArchived", "include_archived") === "false";
+
 /* ------------------------------------------------------------------ */
 /* mileage                                                             */
 /* ------------------------------------------------------------------ */
@@ -77,6 +80,7 @@ export const mileageCrud = defineExtensionCrud<
     (m) => m.destination,
     (m) => m.vehicleNote,
   ],
+  filterParams: ["clientId", "projectId", "isBilled"],
   filter: (items, params) => {
     const clientId = aliasedParam(params, "clientId", "client_id");
     const projectId = aliasedParam(params, "projectId", "project_id");
@@ -120,18 +124,21 @@ export const contractCrud = defineExtensionCrud<
   defaultSort: "-startDate",
   dateField: "startDate",
   searchAccessors: [(c) => c.title, (c) => c.notes, (c) => c.fileName],
+  filterParams: ["clientId", "projectId", "type", "status", "archived", "includeArchived"],
   filter: (items, params) => {
     const now = Date.now();
     const clientId = aliasedParam(params, "clientId", "client_id");
+    const projectId = aliasedParam(params, "projectId", "project_id");
     const type = params.get("type");
     const status = params.get("status");
     const archived = params.get("archived");
     if (clientId) items = items.filter((c) => c.clientId === clientId);
+    if (projectId) items = items.filter((c) => c.projectId === projectId);
     if (type) items = items.filter((c) => c.type === type);
     if (status)
       items = items.filter((c) => contractStatus(c, now).status === status);
     if (archived === "true") items = items.filter((c) => c.archived);
-    else if (archived === "false") items = items.filter((c) => !c.archived);
+    else if (archived === "false" || hidesArchived(params)) items = items.filter((c) => !c.archived);
     return items;
   },
   validateCreateRefs: validateClientProjectRefs,
@@ -162,6 +169,7 @@ export const taxPaymentCrud = defineExtensionCrud<
   defaultSort: "-date",
   dateField: "date",
   searchAccessors: [(p) => p.note, (p) => p.method],
+  filterParams: ["taxYear", "quarter", "jurisdiction"],
   filter: (items, params) => {
     const taxYear = aliasedParam(params, "taxYear", "tax_year");
     const quarter = params.get("quarter");
@@ -203,6 +211,7 @@ export const rateCardCrud = defineExtensionCrud<
   defaultSort: "-effectiveFrom",
   dateField: "effectiveFrom",
   searchAccessors: [(r) => r.name],
+  filterParams: ["clientId", "projectId", "archived", "includeArchived"],
   filter: (items, params) => {
     const clientId = aliasedParam(params, "clientId", "client_id");
     const projectId = aliasedParam(params, "projectId", "project_id");
@@ -210,7 +219,7 @@ export const rateCardCrud = defineExtensionCrud<
     if (clientId) items = items.filter((r) => r.clientId === clientId);
     if (projectId) items = items.filter((r) => r.projectId === projectId);
     if (archived === "true") items = items.filter((r) => r.archived);
-    else if (archived === "false") items = items.filter((r) => !r.archived);
+    else if (archived === "false" || hidesArchived(params)) items = items.filter((r) => !r.archived);
     return items;
   },
   validateCreateRefs: validateClientProjectRefs,

@@ -32,16 +32,16 @@ const pushEntitySchema = z.object({
   ciphertext: z.string().min(1).max(10_000_000),
   updatedAt: z.number().finite(),
   deleted: z.boolean(),
-});
+}).strict();
 
 const pushBodySchema = z.object({
   entities: z.array(pushEntitySchema).max(5000),
-});
+}).strict();
 
 export async function POST(req: Request) {
   const headerErr = requireSyncHeader(req);
   if (headerErr) return headerErr;
-  const auth = await requireSyncAuth(req);
+  const auth = await requireSyncAuth(req, { body: ["entities"] });
   if (auth instanceof Response) return auth;
 
   const provider = getServerProvider();

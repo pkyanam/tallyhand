@@ -25,6 +25,11 @@ async function wireCatalog(server: McpServer) {
   } finally { await client.close(); await server.close(); }
 }
 
+const withoutStrictness = (value: any): any => Array.isArray(value) ? value.map(withoutStrictness)
+  : value && typeof value === "object"
+    ? Object.fromEntries(Object.entries(value).filter(([key, child]) => !(key === "additionalProperties" && child === false)).map(([key, child]) => [key, withoutStrictness(child)]))
+    : value;
+
 describe("wire auth descriptors", () => {
   it("preserves the default SDK descriptors across the entire 92-tool catalog", async () => {
     const reference = new McpServer({ name: "reference", version: "1" });
@@ -42,7 +47,9 @@ describe("wire auth descriptors", () => {
     for (let index = 0; index < before.length; index++) {
       const { securitySchemes, ...unchanged } = after[index];
       expect(securitySchemes).toEqual(before[index]._meta.securitySchemes);
-      expect(unchanged, before[index].name).toEqual(before[index]);
+      // Every tool refuses unknown fields; the catalog may leave that out to stay within the host's size limit.
+      expect(before[index].inputSchema.additionalProperties, before[index].name).toBe(false);
+      expect(withoutStrictness(unchanged), before[index].name).toEqual(withoutStrictness(before[index]));
     }
   });
   it("keeps the SDK schema and annotations unchanged while adding the auth mirror", async () => {

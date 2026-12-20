@@ -1105,6 +1105,13 @@
             }
           },
           {
+            "name": "projectId",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "type",
             "in": "query",
             "schema": {
@@ -1120,6 +1127,13 @@
           },
           {
             "name": "archived",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "includeArchived",
             "in": "query",
             "schema": {
               "type": "string"
@@ -2435,6 +2449,13 @@
           },
           {
             "name": "archived",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "includeArchived",
             "in": "query",
             "schema": {
               "type": "string"
@@ -4538,7 +4559,7 @@
             "schema": {
               "type": "boolean"
             },
-            "description": "Alias: include_archived."
+            "description": "False hides archived projects; they are listed by default. Alias: include_archived."
           },
           {
             "name": "sort",
@@ -5548,8 +5569,11 @@
           "recurring"
         ],
         "summary": "Create a recurring schedule",
-        "description": "mode=fixed generates a draft invoice each run; mode=unbilled sweeps unbilled tasks/expenses for the client into a draft.",
+        "description": "mode=fixed generates a draft invoice each run; mode=unbilled sweeps unbilled tasks/expenses for the client into a draft. Supports ?dry_run=true, which validates without creating.",
         "parameters": [
+          {
+            "$ref": "#/components/parameters/DryRun"
+          },
           {
             "$ref": "#/components/parameters/IdempotencyKey"
           }
@@ -6078,7 +6102,7 @@
         "schema": {
           "type": "boolean"
         },
-        "description": "Preview only: returns what would happen without mutating. Dry runs never consume idempotency keys."
+        "description": "Preview only: returns what would happen without mutating. Dry runs never consume idempotency keys. Any other spelling or place for this flag is refused with 400."
       },
       "IdempotencyKey": {
         "name": "Idempotency-Key",

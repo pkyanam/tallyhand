@@ -163,8 +163,12 @@ uninvoiced tasks + expenses into a draft each run instead.
   Retries with the same key replay the stored response instead of
   double-executing. Use it for every mutation in a retry loop.
 - **Dry-run previews**: `?dry_run=true` on deletes, invoice send/paid,
-  `POST /scheduler/run`, and per-schedule runs returns what *would* happen
-  without mutating. Dry runs never consume idempotency keys.
+  `POST /scheduler/run`, per-schedule runs, creating a schedule, and
+  `PATCH /settings` returns what *would* happen without mutating. Dry runs never
+  consume idempotency keys. A preview flag anywhere else (`?dryRun=true`, a body
+  field, a header, or an operation without a preview) → 400, and nothing happens.
+- **Nothing is ignored**: an unknown query parameter or body field → 400 naming
+  it, on reads and writes alike.
 - **Dates**: millisecond epochs; ISO-8601 strings are accepted and coerced.
 - **Money units**: invoice line items are decimal **dollars**; retainer
   `amountCents` is integer **cents**. Don't mix them up.

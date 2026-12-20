@@ -10,12 +10,13 @@ import { effectiveAuth } from "@/lib/mode";
 import { requireSessionUserId } from "@/lib/auth/session";
 import { revokeApiToken } from "@/lib/auth/api-tokens";
 import { json, notFound } from "@/server/http";
+import { refuseUnreadInput } from "@/server/request-input";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function DELETE(
-  _req: Request,
+  req: Request,
   { params }: { params: { id: string } },
 ) {
   if (effectiveAuth() === "none") {
@@ -27,6 +28,8 @@ export async function DELETE(
   } catch {
     return json({ error: { code: "unauthorized", message: "Not signed in" } }, 401);
   }
+  const unread = await refuseUnreadInput(req);
+  if (unread) return unread;
   const revoked = await revokeApiToken(userId, params.id);
   if (!revoked) return notFound("API token");
   return json({ data: { revoked: true } });

@@ -59,7 +59,7 @@ async function DELETEHandler(
   req: Request,
   { params }: { params: { id: string } },
 ) {
-  const authErr = await requireApiOrSession(req);
+  const authErr = await requireApiOrSession(req, { preview: true });
   if (authErr) return authErr;
   const provider = asRetainers(getServerProvider());
   const existing = await provider.getRetainer(params.id);

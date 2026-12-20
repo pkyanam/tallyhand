@@ -22,7 +22,7 @@ export const runtime = "nodejs";
 const SORT_FIELDS = ["startAt", "endAt", "durationMinutes", "name", "createdAt"] as const;
 
 async function GETHandler(req: Request) {
-  const authErr = await requireApiOrSession(req);
+  const authErr = await requireApiOrSession(req, { query: ["limit", "cursor", "sort", "projectId", "clientId", "isBilled", "date_from", "date_to"] });
   if (authErr) return authErr;
   const { limit, cursor } = parsePagination(req);
   const provider = getServerProvider();

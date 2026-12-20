@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { getServerProvider } from "@/server/provider";
 import { badRequest, created } from "@/server/http";
+import { refuseUnreadInput } from "@/server/request-input";
 import { createInvoiceCheckoutSession } from "@/server/stripe-service";
 import { StripeError } from "@/plugins/stripe/stripe-client";
 import { resolveFinancialRequestAuthority } from "@/server/financial-authority";
@@ -23,6 +24,8 @@ const Body = z
  * to `url`. Idempotent via `Idempotency-Key`.
  */
 export async function POST(req: Request) {
+  const unread = await refuseUnreadInput(req);
+  if (unread) return unread;
   const operationId = req.headers.get("Idempotency-Key");
   if (!operationId || !/^[A-Za-z0-9_-]{1,128}$/.test(operationId)) {
     return badRequest(

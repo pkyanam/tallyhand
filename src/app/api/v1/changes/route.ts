@@ -5,7 +5,7 @@ import { recoveryContext, recoveryError } from "@/server/workflow-recovery";
 export const runtime = "nodejs";
 
 async function GETHandler(req: Request) {
-  const denied = await requireApiToken(req); if (denied) return denied;
+  const denied = await requireApiToken(req, { query: ["since"] }); if (denied) return denied;
   const since = new URL(req.url).searchParams.get("since");
   if (since !== null && (!/^\d+$/.test(since) || !Number.isSafeInteger(Number(since)))) return badRequest("since must be a nonnegative integer revision");
   try {

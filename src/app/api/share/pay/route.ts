@@ -9,6 +9,7 @@
  */
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { bodyProblem, inputProblem } from "@/server/request-input";
 import { getShareDeps } from "@/lib/share/server-deps";
 import { publicShareError } from "@/lib/share/public-view";
 import { hitRateLimit, limitByAddress, tooManyRequests } from "@/lib/share/rate-limit";
@@ -29,12 +30,16 @@ export async function POST(req: Request) {
   if (!operationId || !/^[A-Za-z0-9_-]{1,128}$/.test(operationId)) {
     return NextResponse.json({ error: "A stable Idempotency-Key is required" }, { status: 400 });
   }
+  const problem = await inputProblem(req, { body: "route" });
+  if (problem) return NextResponse.json({ error: problem.message }, { status: 400 });
   let body: unknown;
   try {
     body = await req.json();
   } catch {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
+  const ignored = bodyProblem(body, ["token"]);
+  if (ignored) return NextResponse.json({ error: ignored.message }, { status: 400 });
   const parsed = Body.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(

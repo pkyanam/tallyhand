@@ -4,6 +4,7 @@ import { toolAuthPolicy, toolAuthError, type McpAuthOptions } from "./mcp-auth.j
 import { financialOperationSchema, requestFinancialOperation, operationInputSchema, requestOperation } from "./workspace-operations.js";
 import { getOnboarding, setupWorkspace, workspaceSetupSchema, setupIntentSchema } from "./onboarding.js";
 import { z } from "zod";
+import { toolInput } from "./mcp-server.js";
 import { CLI_MCP_PARITY, LOCAL_ONLY_COMMANDS } from "./mcp-parity.js";
 import { buildExport, type Api } from "./commands.js";
 
@@ -47,7 +48,7 @@ export function registerWorkspaceFeatures(server: McpServer, api: Api, options: 
   const chooseExport = z.object({ entity: z.enum(entities) });
   server.registerTool("export_data", {
     title: "Export workspace data", description: "Return JSON/CSV content for the client to save. Omit entity to elicit the user's selection.",
-    inputSchema: z.object({ entity: z.enum(entities).optional(), format: z.enum(["json", "csv"]).default("json") }),
+    inputSchema: toolInput({ entity: z.enum(entities).optional(), format: z.enum(["json", "csv"]).default("json") }),
     outputSchema: z.object({ data: z.unknown() }),
     ...toolAuthPolicy(options, "tally:read"),
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
@@ -67,14 +68,14 @@ export function registerWorkspaceFeatures(server: McpServer, api: Api, options: 
   });
   server.registerTool("export_workspace_backup", {
     description: "Export an atomic tallyhand.v1 cloud backup and its revision. Save the bundle before import or reset. Includes business data and settings, excludes API keys and login credentials.",
-    inputSchema: z.object({}), outputSchema: z.object({ data: z.unknown() }), ...toolAuthPolicy(options, "tally:read"),
+    inputSchema: toolInput({}), outputSchema: z.object({ data: z.unknown() }), ...toolAuthPolicy(options, "tally:read"),
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   }, async (_args, ctx) => { const denied = toolAuthError(options, "tally:read", ctx); if (denied) return denied; if (!api.backup) throw new Error("Cloud backups unavailable on this backend"); return result(await api.backup()); });
   for (const action of ["import", "reset"] as const) {
     const phrase = action === "import" ? "REPLACE CLOUD DATA" : "RESET CLOUD DATA AND API KEYS";
     server.registerTool(`${action}_workspace`, {
       description: `${action === "import" ? "Replace workspace with a tallyhand.v1 backup" : "Clear workspace business data and settings"}. Requires user confirmation and a saved export_workspace_backup bundle/revision. Revokes share links. ${action === "reset" ? "Revokes ALL personal API keys, including the calling key." : "Preserves API keys."} Login/OAuth remain; revision mismatch changes nothing.`,
-      inputSchema: z.object({ expectedRevision: z.number().int().nonnegative(), confirmation: z.literal(phrase), backupSaved: z.literal(true), ...(action === "import" ? { bundle: z.record(z.string(), z.unknown()) } : {}) }),
+      inputSchema: toolInput({ expectedRevision: z.number().int().nonnegative(), confirmation: z.literal(phrase), backupSaved: z.literal(true), ...(action === "import" ? { bundle: z.record(z.string(), z.unknown()) } : {}) }),
       outputSchema: z.object({ data: z.unknown() }), ...toolAuthPolicy(options, "tally:manage"),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     }, async (args, ctx) => {

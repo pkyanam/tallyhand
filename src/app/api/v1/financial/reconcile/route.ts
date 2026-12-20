@@ -1,5 +1,6 @@
 import { withApiRequestCache } from "@/lib/auth/request-cache";
 import { ok } from "@/server/http";
+import { refuseUnreadInput } from "@/server/request-input";
 import { recoverFinancialWork } from "@/server/financial-recovery";
 import { financialContext, financialError, financialPage } from "../_lib";
 import { drainFinancialNotifications } from "@/server/financial-notifications";
@@ -7,6 +8,8 @@ import { drainFinancialNotifications } from "@/server/financial-notifications";
 export const runtime = "nodejs";
 export const POST = withApiRequestCache(async (req: Request) => {
   try {
+    const unread = await refuseUnreadInput(req, { query: ["limit", "cursor", "payment_cursor", "provider_cursors"], body: [] });
+    if (unread) return unread;
     const page = financialPage(req);
     const query = new URL(req.url).searchParams;
     const paymentCursor = query.get("payment_cursor") ?? undefined;

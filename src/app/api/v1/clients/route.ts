@@ -18,7 +18,7 @@ export const runtime = "nodejs";
 const SORT_FIELDS = ["name", "createdAt"] as const;
 
 async function GETHandler(req: Request) {
-  const authErr = await requireApiOrSession(req);
+  const authErr = await requireApiOrSession(req, { query: ["limit", "cursor", "sort", "search", "includeArchived"] });
   if (authErr) return authErr;
   const { limit, cursor } = parsePagination(req);
   const search = new URL(req.url).searchParams;

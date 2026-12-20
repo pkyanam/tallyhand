@@ -15,6 +15,7 @@
  */
 import { timingSafeEqual } from "node:crypto";
 import { agentSubDeniedResponse } from "@/lib/auth/agentsub";
+import { refuseUnreadInput, type AcceptedInput } from "./request-input";
 
 const JSON_HEADERS = { "content-type": "application/json" };
 
@@ -48,8 +49,16 @@ function sharedTokenMatches(provided: string): boolean {
  *
  * On success the request's user attribution is left to `resolveUserId()`,
  * which resolves personal `thp_…` tokens to their owner's user id.
+ *
+ * An authorized request is then refused with 400 if it carries input the route
+ * did not say it reads (see request-input.ts); pass `accepts` to declare it.
  */
-export async function requireApiToken(req: Request): Promise<Response | null> {
+export async function requireApiToken(req: Request, accepts?: AcceptedInput): Promise<Response | null> {
+  return (await verifyApiToken(req)) ?? refuseUnreadInput(req, accepts);
+}
+
+/** The credential check alone, for endpoints that are not REST operations. */
+export async function verifyApiToken(req: Request): Promise<Response | null> {
   const provided = bearerValue(req);
   if (sharedTokenMatches(provided)) return null;
 

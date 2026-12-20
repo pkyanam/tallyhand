@@ -5,12 +5,13 @@
  */
 import { NextResponse } from "next/server";
 import { resolveUserId } from "@/lib/auth/session";
+import { inputProblem } from "@/server/request-input";
 import { getShareDeps } from "@/lib/share/server-deps";
 
 export const runtime = "nodejs";
 
 export async function DELETE(
-  _req: Request,
+  req: Request,
   { params }: { params: { id: string } },
 ) {
   try {
@@ -18,6 +19,8 @@ export async function DELETE(
   } catch {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+  const problem = await inputProblem(req);
+  if (problem) return NextResponse.json({ error: problem.message }, { status: 400 });
   const { id } = params;
   try {
     const deps = getShareDeps();

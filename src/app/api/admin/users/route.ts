@@ -5,6 +5,7 @@
  */
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { inputProblem } from "@/server/request-input";
 import { requireAdmin } from "../require-admin";
 
 export const runtime = "nodejs";
@@ -22,6 +23,8 @@ export async function GET() {
 export async function POST(req: Request) {
   const ctx = await requireAdmin();
   if (ctx instanceof NextResponse) return ctx;
+  const problem = await inputProblem(req, { body: ["email", "role"] });
+  if (problem) return NextResponse.json({ error: problem.message }, { status: 400 });
 
   let body: unknown;
   try {

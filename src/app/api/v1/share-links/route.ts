@@ -11,10 +11,12 @@ async function GETHandler(req: Request) {
   catch { return Response.json({ error: { code: "sharing_unavailable", message: "Share links require a configured hosted backend" } }, { status: 503 }); }
 }
 async function POSTHandler(req: Request) {
-  const denied = await requireApiToken(req); if (denied) return denied;
+  const denied = await requireApiToken(req, { body: ["type", "target", "expiresInDays", "confirmPublicSharing"] }); if (denied) return denied;
   const body = await req.clone().json().catch(() => null);
   if (body?.confirmPublicSharing !== true) return badRequest("Explicit approval to create a public share link is required");
-  const parsed = CreateShareSchema.safeParse(body);
+  const share = { ...body };
+  delete share.confirmPublicSharing;
+  const parsed = CreateShareSchema.safeParse(share);
   if (!parsed.success) return badRequest("Invalid share request", parsed.error.issues);
   // Cloud tools publish server-owned invoice data, never arbitrary invoice snapshots.
   if (parsed.data.type === "invoice" && parsed.data.target.snapshot) return badRequest("Cloud invoice shares must reference an existing invoice");

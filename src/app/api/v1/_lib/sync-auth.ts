@@ -18,6 +18,7 @@
  */
 import { requireApiToken } from "@/server/auth";
 import { json } from "@/server/http";
+import { refuseUnreadInput, type AcceptedInput } from "@/server/request-input";
 import {
   tryResolveSessionUserId,
   tryResolveSyncUserId,
@@ -32,13 +33,14 @@ export interface SyncAuth {
 
 export async function requireSyncAuth(
   req: Request,
+  accepts?: AcceptedInput,
 ): Promise<SyncAuth | Response> {
   // tryResolveSyncUserId (not tryResolveUserId): sync needs real auth —
   // the "local" pseudo-user of TALLY_AUTH=none must not open the vault.
   const sessionUser = await tryResolveSyncUserId();
-  if (sessionUser) return { userId: sessionUser, via: "session" };
+  if (sessionUser) return (await refuseUnreadInput(req, accepts)) ?? { userId: sessionUser, via: "session" };
 
-  const authErr = await requireApiToken(req);
+  const authErr = await requireApiToken(req, accepts);
   if (authErr) return authErr;
   try {
     const userId = await resolveUserId();
@@ -64,18 +66,20 @@ export async function requireSyncAuth(
  *   (the CLI) never need the header.
  * - No session and no token: falls through to requireApiToken, whose
  *   503 `api_disabled` / 401 `unauthorized` behavior is unchanged.
+ * - Either way, input the route does not declare in `accepts` is a 400.
  */
 export async function requireApiOrSession(
   req: Request,
+  accepts?: AcceptedInput,
 ): Promise<Response | null> {
   // Explicit machine credentials must not inherit a cookie's broader access.
-  if (/^Bearer\s/i.test(req.headers.get("authorization") ?? "")) return requireApiToken(req);
+  if (/^Bearer\s/i.test(req.headers.get("authorization") ?? "")) return requireApiToken(req, accepts);
   const sessionUser = await tryResolveSessionUserId();
   if (sessionUser) {
-    if (req.method !== "GET" && req.method !== "HEAD") return requireSyncHeader(req);
-    return null;
+    const headerErr = req.method !== "GET" && req.method !== "HEAD" ? requireSyncHeader(req) : null;
+    return headerErr ?? refuseUnreadInput(req, accepts);
   }
-  return requireApiToken(req);
+  return requireApiToken(req, accepts);
 }
 
 /**

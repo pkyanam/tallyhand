@@ -4,12 +4,13 @@ import { z } from "zod";
 import { ApiError } from "./client.js";
 import type { Api } from "./commands.js";
 import { extensionModels, extensionEntityNames } from "./extension-models.js";
+import { toolInput } from "./mcp-server.js";
 import { toolAuthPolicy, toolAuthError, type McpAuthOptions } from "./mcp-auth.js";
 const result = (data: unknown): CallToolResult => ({ structuredContent: { data }, content: [{ type: "text", text: JSON.stringify(data) }] });
 export function registerExtendedTools(server: McpServer, api: Api, options: McpAuthOptions) {
   function register(name: string, description: string, shape: z.ZodRawShape, scope: string, run: (args: any) => Promise<unknown>, openWorld = false) {
     const read = scope === "tally:read";
-    server.registerTool(name, { description, inputSchema: z.object(shape), outputSchema: z.object({ data: z.unknown() }), ...toolAuthPolicy(options, scope), annotations: { readOnlyHint: read, destructiveHint: !read && (name === "create_share_link" || !/^(create_|bulk_create_)/.test(name)), idempotentHint: read, openWorldHint: openWorld } }, async (args: any, ctx: ServerContext) => {
+    server.registerTool(name, { description, inputSchema: toolInput(shape), outputSchema: z.object({ data: z.unknown() }), ...toolAuthPolicy(options, scope), annotations: { readOnlyHint: read, destructiveHint: !read && (name === "create_share_link" || !/^(create_|bulk_create_)/.test(name)), idempotentHint: read, openWorldHint: openWorld } }, async (args: any, ctx: ServerContext) => {
       const denied = toolAuthError(options, scope, ctx); if (denied) return denied;
       ctx.mcpReq.signal.throwIfAborted();
       try { return result(await run(args)); }
@@ -19,7 +20,7 @@ export function registerExtendedTools(server: McpServer, api: Api, options: McpA
   const id = z.string().min(1);
   for (const entity of extensionEntityNames) {
     const m = extensionModels[entity];
-    register(`list_${m.plural}`, `${m.description}. Bounded page; use cursor for the next page.`, { limit: z.number().int().min(1).max(200).default(50), cursor: z.string().optional(), clientId: id.optional(), projectId: id.optional(), includeArchived: z.boolean().optional() }, "tally:read", args => api.extensionList!(entity, args));
+    register(`list_${m.plural}`, `${m.description}. Bounded page; use cursor for the next page.`, { limit: z.number().int().min(1).max(200).default(50), cursor: z.string().optional(), ...Object.fromEntries(m.filters.map(name => [name, name === "includeArchived" ? z.boolean().optional() : id.optional()])) }, "tally:read", args => api.extensionList!(entity, args));
     register(`get_${m.singular}`, `Read one ${m.singular}.`, { id }, "tally:read", args => api.extensionGet!(entity, args.id));
     register(`create_${m.singular}`, m.description, { input: m.schema }, "tally:write", args => api.extensionCreate!(entity, args.input));
     register(`update_${m.singular}`, `Patch an existing ${m.singular}; omitted fields remain unchanged.`, { id, patch: m.schema.partial() }, "tally:write", args => api.extensionUpdate!(entity, args.id, args.patch));
@@ -35,7 +36,7 @@ export function registerExtendedTools(server: McpServer, api: Api, options: McpA
   register("preview_overdue_reminders", "Preview overdue reminders without sending messages or changing invoices.", { invoiceIds: z.array(id).optional() }, "tally:read", a => api.dunning!({ ...a, dryRun: true }));
   register("run_overdue_reminders", "Run overdue reminders after explicit approval of recipients and messages; may apply configured late fees. Preview first.", { invoiceIds: z.array(id).min(1), confirmed: z.literal(true) }, "tally:manage", a => api.dunning!({ invoiceIds: a.invoiceIds, dryRun: false }), true);
   const profilePolicy = toolAuthPolicy(options, "tally:read");
-  server.registerTool("get_profile", { description: "Read the stable identity of the authenticated Tallyhand account.", inputSchema: z.object({}), outputSchema: z.object({ id: z.string(), name: z.string().optional(), email: z.string().optional() }), ...profilePolicy, _meta: { ...profilePolicy._meta, "openai/profile": true }, annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } }, async (_, ctx) => {
+  server.registerTool("get_profile", { description: "Read the stable identity of the authenticated Tallyhand account.", inputSchema: toolInput({}), outputSchema: z.object({ id: z.string(), name: z.string().optional(), email: z.string().optional() }), ...profilePolicy, _meta: { ...profilePolicy._meta, "openai/profile": true }, annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } }, async (_, ctx) => {
     const denied = toolAuthError(options, "tally:read", ctx); if (denied) return denied;
     const profile = await api.profile!();
     return { structuredContent: profile, content: [{ type: "text", text: JSON.stringify(profile) }] };

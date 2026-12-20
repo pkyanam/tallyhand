@@ -48,7 +48,11 @@ Every route except GET /health and GET /openapi.json needs
   \`date_from=2026-09-01&date_to=2026-09-30&sort=-startAt\`.
 - **Dry run**: append \`?dry_run=true\` (CLI: \`--dry-run\`) to deletes,
   \`invoice send\`/\`paid\`, and scheduler runs to preview the change without
-  mutating. Use it before any destructive step you are unsure about.
+  mutating. Use it before any destructive step you are unsure about. In the
+  request_workspace_* tools, dryRun is its own argument beside operationId; put
+  inside query or body it is refused.
+- **Nothing is ignored**: an unknown argument, field or query parameter is
+  refused by name and nothing changes.
 - **Errors**: \`{ "error": { "code", "message", "details?" } }\`. 400 =
   validation (details carry zod issues), 401 = bad/missing token, 404 =
   unknown id, 409 = valid request but forbidden by current state (e.g.

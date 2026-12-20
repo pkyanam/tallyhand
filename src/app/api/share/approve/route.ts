@@ -5,6 +5,7 @@
  */
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { bodyProblem, inputProblem } from "@/server/request-input";
 import { getShareDeps } from "@/lib/share/server-deps";
 import { publicShareError } from "@/lib/share/public-view";
 import { limitByAddress } from "@/lib/share/rate-limit";
@@ -21,12 +22,16 @@ const Body = z.object({
 export async function POST(req: Request) {
   const limited = limitByAddress("shareAction", req.headers);
   if (limited) return limited;
+  const problem = await inputProblem(req, { body: "route" });
+  if (problem) return NextResponse.json({ error: problem.message }, { status: 400 });
   let body: unknown;
   try {
     body = await req.json();
   } catch {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
+  const ignored = bodyProblem(body, ["token", "approverName", "note"]);
+  if (ignored) return NextResponse.json({ error: ignored.message }, { status: 400 });
   const parsed = Body.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json({ error: "A share token is required" }, { status: 400 });

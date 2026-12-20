@@ -25,7 +25,7 @@ async function POSTHandler(
   req: Request,
   { params }: { params: { id: string } },
 ) {
-  const authErr = await requireApiToken(req);
+  const authErr = await requireApiToken(req, { preview: true, body: [] });
   if (authErr) return authErr;
   const provider = getServerProvider() as unknown as RecurringCapableProvider;
   if (isDryRun(req)) {

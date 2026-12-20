@@ -7,6 +7,7 @@ export const operationInputSchema = z.object({
   body: z.unknown().optional(), dryRun: z.boolean().optional(),
   idempotencyKey: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/).optional(),
 }).strict();
+const isPreviewFlag = (name: string) => /^(dry[-_]?run|preview)$/i.test(name);
 export type WorkspaceScope = "tally:read" | "tally:write" | "tally:manage";
 export const financialOperationSchema = z.object({
   action: z.enum(["timeline", "payments", "reconcile", "checkout"]),
@@ -40,6 +41,15 @@ export async function requestOperation(api: Api, input: unknown, scope: Workspac
   const allowedNow = args.dryRun === true ? operation.dryRunAllowedNow ?? operation.allowedNow : operation.allowedNow;
   if (requiredScope !== scope) throw new Error(`Use the operation tool matching its required scope: ${requiredScope}`);
   if (allowedNow === false || operation.supportedByBackend === false) throw new Error(operation.authorizationReason ?? "Operation is unavailable for this caller");
+  const own = "Pass dryRun as its own argument beside operationId. Nothing was sent.";
+  const names = [...String(operation.path).matchAll(/\{([^}]+)\}/g)].map(match => match[1]);
+  for (const name of Object.keys(args.params)) {
+    if (isPreviewFlag(name)) throw new Error(`"${name}" inside params is not read. ${own}`);
+    if (!names.includes(name)) throw new Error(`Unknown path parameter "${name}"; nothing was sent. ${names.length > 0 ? `This operation takes: ${names.join(", ")}` : "This operation takes none"}`);
+  }
+  // The API reads `dry_run`; with a dryRun argument as well, one of the two would be ignored.
+  const misplaced = Object.keys(args.query ?? {}).find(name => isPreviewFlag(name) && (name !== "dry_run" || args.dryRun !== undefined));
+  if (misplaced) throw new Error(`"${misplaced}" inside query is not read. ${own}`);
   let path = String(operation.path).replace(/\{([^}]+)\}/g, (_match, name) => {
     const value = args.params[name];
     if (!value || !/^[A-Za-z0-9_-]+$/.test(value)) throw new Error(`Missing or invalid path parameter: ${name}`);

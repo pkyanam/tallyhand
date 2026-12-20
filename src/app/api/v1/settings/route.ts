@@ -4,6 +4,7 @@ import { requireApiOrSession } from "../_lib/sync-auth";
 import { badRequest, ok, json } from "@/server/http";
 import { withIdempotency } from "../_lib/idempotency";
 import { settingsPatchSchema } from "@/server/validation";
+import { isDryRun } from "../_lib/query";
 
 export const runtime = "nodejs";
 
@@ -28,12 +29,12 @@ async function GETHandler(req: Request) {
 
 /** Partially update settings. Nested objects merge key-wise. */
 async function PATCHHandler(req: Request) {
-  const authErr = await requireApiOrSession(req);
+  const authErr = await requireApiOrSession(req, { preview: true });
   if (authErr) return authErr;
   const body: unknown = await req.clone().json().catch(() => null);
   const parsed = settingsPatchSchema.safeParse(body);
   if (!parsed.success) return badRequest("Invalid settings patch", parsed.error.issues);
-  if (new URL(req.url).searchParams.get("dry_run") === "true") return ok({ dryRun: true, valid: true, patch: parsed.data, warnings: [] });
+  if (isDryRun(req)) return ok({ dryRun: true, valid: true, patch: parsed.data, warnings: [] });
   return withIdempotency(req, async () => ok(await getServerProvider().updateSettings(parsed.data)));
 }
 

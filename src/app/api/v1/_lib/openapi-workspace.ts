@@ -40,9 +40,9 @@ function extensionPaths(path: string, schema: z.ZodObject, filters: string[]) {
 
 export const WORKSPACE_PATHS = {
   ...extensionPaths("mileage", mileageCreateSchema, ["clientId", "projectId", "isBilled"]),
-  ...extensionPaths("contracts", contractCreateSchema, ["clientId", "type", "status", "archived"]),
+  ...extensionPaths("contracts", contractCreateSchema, ["clientId", "projectId", "type", "status", "archived", "includeArchived"]),
   ...extensionPaths("tax-payments", taxPaymentCreateSchema, ["taxYear", "quarter", "jurisdiction"]),
-  ...extensionPaths("rate-cards", rateCardCreateSchema, ["clientId", "projectId", "archived"]),
+  ...extensionPaths("rate-cards", rateCardCreateSchema, ["clientId", "projectId", "archived", "includeArchived"]),
   "/profile": { get: { summary: "Identify the authenticated workspace", responses: replies("200", "{ data: { id, name } }") } },
   "/capabilities": { get: { summary: "Discover provider capabilities and secure browser controls", description: "Capabilities do not grant authorization. Payment execution is not supported.", responses: replies() } },
   "/controls": { get: { summary: "Get a secure browser control link", parameters: [{ ...query("control", { type: "string", enum: Object.keys(AGENT_CONTROLS) }), required: true }], responses: replies("200", "{ data: { control, url, instructions, requiresUserInteraction: true } }") } },

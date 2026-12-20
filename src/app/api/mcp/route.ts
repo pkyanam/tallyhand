@@ -3,7 +3,7 @@ import { agentSubDeniedResponse } from "@/lib/auth/agentsub";
 import { withRequestAuthCache } from "@/lib/auth/request-cache";
 import { dispatchWorkspaceApi } from "@/server/internal-api";
 import { createMcpHandler, isLegacyRequest, WebStandardStreamableHTTPServerTransport, type McpServerFactory, type AuthInfo } from "@modelcontextprotocol/server";
-import { requireApiToken } from "@/server/auth";
+import { verifyApiToken } from "@/server/auth";
 import { isOAuthToken, oauthChallenge, oauthConfig, verifyTallyOAuth, oauthUnavailableResponse, TALLY_SCOPES } from "@/lib/auth/oauth";
 import { createMcpServer } from "../../../../cli/src/mcp.js";
 import { TallyhandClient } from "../../../../cli/src/client.js";
@@ -73,7 +73,7 @@ async function handleRequest(req: Request): Promise<Response> {
     authInfo = { token, clientId: identity.clientId, scopes: identity.scopes, expiresAt: identity.expiresAt,
       resource: new URL(oauthConfig().resource), resourceMetadataUrl: oauthConfig().metadataUrl, extra: { kind: "oauth", userId: identity.userId } };
   } else {
-    const denied = await requireApiToken(req);
+    const denied = await verifyApiToken(req);
     if (denied) return cors(req, denied.status === 401 ? oauthChallenge(401, [...TALLY_SCOPES]) : denied);
     authInfo = { token, clientId: "tallyhand-api-key", scopes: [...TALLY_SCOPES], extra: { kind: "api-key" } };
   }

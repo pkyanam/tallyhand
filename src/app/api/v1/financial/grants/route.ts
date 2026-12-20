@@ -6,6 +6,8 @@ import {
   listFinancialGrants,
   revokeFinancialGrant,
 } from "@/lib/financial/grants";
+import { badRequest } from "@/server/http";
+import { refuseUnreadInput } from "@/server/request-input";
 import { z } from "zod";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -77,12 +79,11 @@ export async function POST(req: Request) {
         { status: 403 },
       );
     const userId = await owner();
+    const unread = await refuseUnreadInput(req);
+    if (unread) return unread;
     const parsed = input.safeParse(await req.json().catch(() => null));
     if (!parsed.success)
-      return Response.json(
-        { error: { code: "bad_request", message: "Invalid financial grant" } },
-        { status: 400 },
-      );
+      return badRequest("Invalid financial grant", parsed.error.issues);
     const data = parsed.data;
     const principal = data.principal;
     if (
@@ -126,6 +127,8 @@ export async function DELETE(req: Request) {
         { status: 403 },
       );
     const userId = await owner();
+    const unread = await refuseUnreadInput(req, { query: ["id"] });
+    if (unread) return unread;
     const id = new URL(req.url).searchParams.get("id");
     if (!id)
       return Response.json(

@@ -58,20 +58,21 @@ export const CreateShareSchema = z.discriminatedUnion("type", [
           invoice: z.record(z.string(), z.unknown()),
           client: z.record(z.string(), z.unknown()).nullable(),
         })
+        .strict()
         .optional(),
-    }),
+    }).strict(),
     expiresInDays,
-  }),
+  }).strict(),
   z.object({
     type: z.literal("timesheet"),
-    target: z.object({ clientId: z.string().min(1), weekStartMs: z.number().int() }),
+    target: z.object({ clientId: z.string().min(1), weekStartMs: z.number().int() }).strict(),
     expiresInDays,
-  }),
+  }).strict(),
   z.object({
     type: z.literal("estimate"),
-    target: z.object({ snapshot: z.record(z.string(), z.unknown()) }),
+    target: z.object({ snapshot: z.record(z.string(), z.unknown()) }).strict(),
     expiresInDays,
-  }),
+  }).strict(),
 ]);
 export type CreateShareInput = z.infer<typeof CreateShareSchema>;
 

@@ -5,6 +5,7 @@
  */
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { inputProblem } from "@/server/request-input";
 import { requireAdmin } from "../../require-admin";
 
 export const runtime = "nodejs";
@@ -22,6 +23,8 @@ export async function PATCH(
   const ctx = await requireAdmin();
   if (ctx instanceof NextResponse) return ctx;
   const { id } = params;
+  const problem = await inputProblem(req, { body: ["role", "disabled"] });
+  if (problem) return NextResponse.json({ error: problem.message }, { status: 400 });
 
   let body: unknown;
   try {
@@ -55,12 +58,14 @@ export async function PATCH(
 }
 
 export async function DELETE(
-  _req: Request,
+  req: Request,
   { params }: { params: { id: string } },
 ) {
   const ctx = await requireAdmin();
   if (ctx instanceof NextResponse) return ctx;
   const { id } = params;
+  const problem = await inputProblem(req);
+  if (problem) return NextResponse.json({ error: problem.message }, { status: 400 });
   if (id === ctx.userId) {
     return NextResponse.json({ error: "You cannot remove yourself" }, { status: 400 });
   }

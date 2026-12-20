@@ -32,7 +32,7 @@ export const runtime = "nodejs";
 const MAX_PULL_ROWS = 5000;
 
 export async function GET(req: Request) {
-  const auth = await requireSyncAuth(req);
+  const auth = await requireSyncAuth(req, { query: ["since", "types", "afterId"] });
   if (auth instanceof Response) return auth;
 
   const provider = getServerProvider();

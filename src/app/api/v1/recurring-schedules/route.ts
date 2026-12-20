@@ -10,6 +10,7 @@ import type { RecurringStatus } from "@/core/recurring";
 import {
   aliasedParam,
   applySort,
+  isDryRun,
   parseSort,
   sortUsage,
 } from "../_lib/query";
@@ -24,7 +25,7 @@ const STATUSES: RecurringStatus[] = ["active", "paused", "ended"];
 const SORT_FIELDS = ["nextRunAt", "name", "createdAt"] as const;
 
 async function GETHandler(req: Request) {
-  const authErr = await requireApiOrSession(req);
+  const authErr = await requireApiOrSession(req, { query: ["limit", "cursor", "sort", "clientId", "status"] });
   if (authErr) return authErr;
   const { limit, cursor } = parsePagination(req);
   const provider = asRecurring(getServerProvider());
@@ -47,7 +48,7 @@ async function GETHandler(req: Request) {
 }
 
 async function POSTHandler(req: Request) {
-  const authErr = await requireApiOrSession(req);
+  const authErr = await requireApiOrSession(req, { preview: true });
   if (authErr) return authErr;
   const execute = async () => {
     const body: unknown = await req.json().catch(() => null);
@@ -79,11 +80,11 @@ async function POSTHandler(req: Request) {
     }
     const warnings = ["Runs create draft invoices only; sending and payment are separate actions.", "A scheduler or explicit run is required; this does not install a background job."];
     if (parsed.data.mode === "unbilled") warnings.push("Unbilled mode currently includes all dates. Draft generation currently reserves source entries; review before running.");
-    if (new URL(req.url).searchParams.get("dry_run") === "true") return ok({ dryRun: true, valid: true, schedule: parsed.data, warnings });
+    if (isDryRun(req)) return ok({ dryRun: true, valid: true, schedule: parsed.data, warnings });
     const schedule = await provider.createRecurringSchedule(parsed.data);
     return created({ ...schedule, warnings });
   };
-  if (new URL(req.url).searchParams.get("dry_run") === "true") return execute();
+  if (isDryRun(req)) return execute();
   return withIdempotency(req, execute);
 }
 

@@ -17,7 +17,7 @@ export const runtime = "nodejs";
 const SORT_FIELDS = ["name", "createdAt"] as const;
 
 async function GETHandler(req: Request) {
-  const authErr = await requireApiOrSession(req);
+  const authErr = await requireApiOrSession(req, { query: ["limit", "cursor", "sort", "search", "clientId", "includeArchived"] });
   if (authErr) return authErr;
   const { limit, cursor } = parsePagination(req);
   const provider = getServerProvider();
@@ -30,6 +30,8 @@ async function GETHandler(req: Request) {
   let projects = clientId
     ? await provider.listProjectsByClient(clientId)
     : await provider.listProjects();
+  // Archived projects are listed unless the caller says otherwise.
+  if (aliasedParam(search, "includeArchived", "include_archived") === "false") projects = projects.filter((p) => !p.archived);
   projects = filterSearch(projects, search.get("search"), [(p) => p.name]);
   if (sort) projects = applySort(projects, sort);
   return paginated(projects, limit, cursor);

@@ -6,7 +6,7 @@ import { badRequest, notFound, ok } from "@/server/http";
 import { withIdempotency } from "../../../_lib/idempotency";
 export const runtime = "nodejs";
 export const POST = withApiRequestCache(async (req: Request, { params }: { params: { id: string } }) => {
-  const denied = await requireApiOrSession(req); if (denied) return denied;
+  const denied = await requireApiOrSession(req, { body: ["enabled"] }); if (denied) return denied;
   const input = await req.clone().json().catch(() => null);
   if (typeof input?.enabled !== "boolean") return badRequest("enabled must be a boolean");
   return withIdempotency(req, async () => {

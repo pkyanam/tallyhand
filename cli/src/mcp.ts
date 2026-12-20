@@ -28,7 +28,7 @@ import { mcpSettingsPatchSchema as settingsPatchSchema, withMcpPrivacy } from ".
 import { registerExtendedTools } from "./mcp-extensions.js";
 import { registerAgentSkills } from "./mcp-skills.js";
 import { GUIDE } from "./guide.js";
-import { TallyhandMcpServer } from "./mcp-server.js";
+import { TallyhandMcpServer, toolInput } from "./mcp-server.js";
 
 import { RELEASE_VERSION } from "./version.js";
 export const MCP_VERSION = RELEASE_VERSION;
@@ -82,7 +82,7 @@ export function createMcpServer(api: Api, options: McpAuthOptions = {}, observeC
     server.registerTool(name, {
       title: name.split("_").map(word => word[0].toUpperCase() + word.slice(1)).join(" "),
       description,
-      inputSchema: z.object(schema),
+      inputSchema: toolInput(schema),
       outputSchema: z.object({ data: z.unknown() }),
       ...toolAuthPolicy(options, requiredScope),
       annotations: { readOnlyHint, destructiveHint: /^(update_|delete_|reset_|import_|send_invoice$|mark_invoice_paid$|timer_stop$|run_recurring_schedules$)/.test(name), idempotentHint: readOnlyHint, openWorldHint: ["send_invoice", "create_invoice_draft", "update_invoice"].includes(name) },
@@ -287,7 +287,7 @@ export function createMcpServer(api: Api, options: McpAuthOptions = {}, observeC
     }),
   );
 
-  const timeItem = z.object({
+  const timeItem = toolInput({
     projectId: z.string().describe("Project id."),
     minutes: z.number().positive().describe("Duration in minutes."),
     date: dateArg("Work date."),
@@ -323,7 +323,7 @@ export function createMcpServer(api: Api, options: McpAuthOptions = {}, observeC
     {
       items: z
         .array(
-          z.object({
+          toolInput({
             amount: z.number().positive().describe("Amount in dollars."),
             category: z.string(),
             clientId: z.string().optional(),
@@ -376,7 +376,7 @@ export function createMcpServer(api: Api, options: McpAuthOptions = {}, observeC
       cloudLinkEnabled: z.boolean().optional(),
       items: z
         .array(
-          z.object({
+          toolInput({
             description: z.string(),
             quantity: z.number(),
             rate: z.number(),
@@ -493,7 +493,7 @@ export function createMcpServer(api: Api, options: McpAuthOptions = {}, observeC
       projectId: z.string().optional(),
       lineItems: z
         .array(
-          z.object({ description: z.string(), quantity: z.number(), rate: z.number() }),
+          toolInput({ description: z.string(), quantity: z.number(), rate: z.number() }),
         )
         .optional()
         .describe("Required for mode 'fixed'. Dollars."),
@@ -782,7 +782,7 @@ export function createMcpServer(api: Api, options: McpAuthOptions = {}, observeC
       paymentMethod: z.string().optional(),
       template: z.enum(["default", "stripe"]).optional(),
       cloudLinkEnabled: z.boolean().optional(),
-      lineItems: z.array(z.object({
+      lineItems: z.array(toolInput({
         id: z.string().optional(), description: z.string(), quantity: z.number().nonnegative(), rate: z.number().nonnegative(),
         sourceType: z.enum(["task", "expense", "manual"]).optional(), sourceId: z.string().optional(), markupPercent: z.number().optional(),
         taxRate: z.number().min(0).max(100).optional(), taxLabel: z.string().optional(),

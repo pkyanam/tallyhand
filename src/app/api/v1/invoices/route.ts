@@ -102,7 +102,7 @@ async function buildInvoiceInput(
 }
 
 async function GETHandler(req: Request) {
-  const authErr = await requireApiOrSession(req);
+  const authErr = await requireApiOrSession(req, { query: ["limit", "cursor", "sort", "clientId", "status", "overdue", "date_from", "date_to"] });
   if (authErr) return authErr;
   const { limit, cursor } = parsePagination(req);
   const provider = getServerProvider();
