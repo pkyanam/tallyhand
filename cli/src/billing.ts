@@ -2,7 +2,7 @@
  * Billing for the CLI and the MCP server. Selection and prices come from the
  * app's own core modules (bundled here), so both always show the same money.
  */
-import { heldEntries, selectBillableWork } from "../../src/core/billable-work.js";
+import { elapsedMinutes, heldEntries, isRunning, selectBillableWork } from "../../src/core/billable-work.js";
 import { expenseLine, priceExpense, priceQuantity, priceTask, priceTotals, sumMoney, taskLine } from "../../src/core/pricing.js";
 import type { ExtensionEntity } from "./extension-models.js";
 import type { RateCard } from "../../src/core/rate-cards.js";
@@ -55,6 +55,9 @@ export interface UnbilledRow {
   minutes: number;
   taskAmount: number;
   expenseAmount: number;
+  /** Timers still running here. Not billable yet, so not in the totals above. */
+  runningTimers: number;
+  runningMinutes: number;
 }
 
 /** Servers without rate cards answer 404 or 501; any other failure must not turn into a wrong price. */
@@ -82,7 +85,11 @@ async function loadUnbilled(api: BillingApi, opts: UnbilledOptions) {
   ]);
   const projectById = new Map(projects.map((p) => [p.id, p]));
   const clientById = new Map(clients.map((c) => [c.id, c]));
+  // Same scope rules as finished work, so a timer is reported where it will bill.
+  const running = selectBillableWork<any, any>({
+    tasks: tasks.filter(isRunning).map((t) => ({ ...t, endAt: t.startAt })), expenses: [], projects, invoices: [] }, opts).tasks;
   return {
+    running,
     ...selectBillableWork<any, any>({ tasks, expenses, projects, invoices: invoices as Parameters<typeof heldEntries>[0] }, opts),
     rateCards,
     ownerOf: (entry: any) => {
@@ -92,12 +99,15 @@ async function loadUnbilled(api: BillingApi, opts: UnbilledOptions) {
   };
 }
 
-/** Aggregate unbilled work grouped by client/project, priced as a new draft would be. */
+/**
+ * Aggregate unbilled work grouped by client/project, priced as a new draft
+ * would be. Running timers are counted separately, never as zero hours.
+ */
 export async function collectUnbilled(
   api: BillingApi,
   opts: UnbilledOptions = {},
 ): Promise<UnbilledRow[]> {
-  const { tasks, expenses, rateCards, ownerOf } = await loadUnbilled(api, opts);
+  const { tasks, expenses, running, rateCards, ownerOf } = await loadUnbilled(api, opts);
   const groups = new Map<string, UnbilledRow>();
   const rowFor = (entry: any): UnbilledRow => {
     const { client, project } = ownerOf(entry);
@@ -114,6 +124,8 @@ export async function collectUnbilled(
         minutes: 0,
         taskAmount: 0,
         expenseAmount: 0,
+        runningTimers: 0,
+        runningMinutes: 0,
       };
       groups.set(key, row);
     }
@@ -125,6 +137,11 @@ export async function collectUnbilled(
     row.taskCount += 1;
     row.minutes += task.durationMinutes ?? 0;
     row.taskAmount = sumMoney([row.taskAmount, priceTask(task, project, client, rateCards).amount]);
+  }
+  for (const timer of running) {
+    const row = rowFor(timer);
+    row.runningTimers += 1;
+    row.runningMinutes += elapsedMinutes(timer);
   }
   for (const expense of expenses) {
     const row = rowFor(expense);

@@ -39,6 +39,10 @@ export function heldEntries<I extends { id: string; status: string; lineItems: u
 /** A timer that has not been stopped: no end yet, so nothing to bill. */
 export const isRunning = (task: { endAt?: number | null }): boolean => !task.endAt;
 
+/** Whole minutes a running timer has been going. */
+export const elapsedMinutes = (task: { startAt: number }, nowMs: number = Date.now()): number =>
+  Math.max(0, Math.round((nowMs - task.startAt) / 60_000));
+
 interface TaskLike { id: string; projectId: string; endAt?: number | null; isBilled?: boolean }
 interface ExpenseLike { id: string; projectId?: string; clientId?: string; isBilled?: boolean }
 interface ProjectLike { id: string; clientId: string }

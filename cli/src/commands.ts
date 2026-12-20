@@ -366,14 +366,18 @@ export async function handleUnbilled(
     projectId: opts.project,
   });
   emit(out.json, rows, () => {
-    if (rows.length === 0) {
-      console.log("Nothing unbilled. Nice.");
+    for (const r of rows.filter((row) => row.runningTimers > 0)) {
+      console.log(`${r.runningTimers} running timer${r.runningTimers === 1 ? "" : "s"} not included: ${r.clientName} / ${r.projectName} (${fmtDuration(r.runningMinutes * 60000)} so far)`);
+    }
+    const finished = rows.filter((r) => r.taskCount + r.expenseCount > 0);
+    if (finished.length === 0) {
+      console.log(rows.length === 0 ? "Nothing unbilled. Nice." : "No finished work is unbilled.");
       return;
     }
     console.log(
       table(
         ["CLIENT", "PROJECT", "TASKS", "EXPENSES", "HOURS", "AMOUNT"],
-        rows.map((r) => [
+        finished.map((r) => [
           r.clientName,
           r.projectName,
           r.taskCount || "",

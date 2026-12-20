@@ -15,6 +15,8 @@ import {
   sortUsage,
 } from "../_lib/query";
 
+import { withRunningTime } from "./_lib/running";
+
 export const runtime = "nodejs";
 
 const SORT_FIELDS = ["startAt", "endAt", "durationMinutes", "name", "createdAt"] as const;
@@ -52,7 +54,7 @@ async function GETHandler(req: Request) {
   tasks = filterDateRange(tasks, (t) => t.startAt, range);
   if (sort) tasks = applySort(tasks, sort);
 
-  return paginated(tasks, limit, cursor);
+  return paginated(tasks.map((task) => withRunningTime(req, task)), limit, cursor);
 }
 
 async function POSTHandler(req: Request) {

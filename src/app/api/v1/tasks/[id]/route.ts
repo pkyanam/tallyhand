@@ -7,6 +7,7 @@ import { taskPatchSchema } from "@/server/validation";
 import { assertEntryDeletable, checkedEntryPatch, exclusively } from "@/core/billing-workflows";
 import { withBillingErrors } from "../../invoices/_lib/billing-errors";
 import { isDryRun } from "../../_lib/query";
+import { withRunningTime } from "../_lib/running";
 
 export const runtime = "nodejs";
 
@@ -18,7 +19,7 @@ async function GETHandler(
   if (authErr) return authErr;
   const task = await getServerProvider().getTask(params.id);
   if (!task) return notFound("task");
-  return ok(task);
+  return ok(withRunningTime(req, task));
 }
 
 async function PATCHHandler(

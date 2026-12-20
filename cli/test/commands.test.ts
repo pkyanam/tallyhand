@@ -36,6 +36,7 @@ import {
   handleSettingsSet,
   handleReportRevenue,
   handleTasksBulk,
+  handleUnbilled,
   handleExpensesBulk,
   type Api,
 } from "../src/commands.js";
@@ -830,5 +831,49 @@ describe("unbilled work", () => {
   it("stops rather than guess a price when rate cards cannot be read", async () => {
     const broken = async () => { throw Object.assign(new Error("Server error"), { status: 503 }); };
     await expect(drafted({ extensionList: broken })).rejects.toThrow("Server error");
+  });
+});
+
+describe("running timers in unbilled summaries (field report F4)", () => {
+  const started = Date.now() - 14 * 3_600_000;
+  const api = () => fakeApi({
+    listClients: async () => [{ id: "c1", name: "Acme", defaultRate: 100 }],
+    listProjects: async () => [{ id: "p1", clientId: "c1", name: "Site" }, { id: "p2", clientId: "c1", name: "App" }],
+    listTasks: async () => [
+      { id: "t1", projectId: "p1", name: "Done", startAt: 1000, endAt: 2000, durationMinutes: 60, tags: [] },
+      { id: "t2", projectId: "p2", name: "Overnight", startAt: started, endAt: 0, durationMinutes: 0, tags: [] },
+    ],
+  });
+
+  it("are left out of the totals, and the response says so", async () => {
+    await handleUnbilled(api(), {}, { json: true });
+    const rows = JSON.parse(logs.join(""));
+    expect(rows.find((r: any) => r.projectId === "p1")).toMatchObject({ taskCount: 1, minutes: 60, taskAmount: 100, runningTimers: 0 });
+    expect(rows.find((r: any) => r.projectId === "p2")).toMatchObject({ taskCount: 0, minutes: 0, taskAmount: 0, runningTimers: 1, runningMinutes: 840 });
+  });
+
+  it("are named on screen instead of shown as a zero-hour row", async () => {
+    await handleUnbilled(api(), {}, { json: false });
+    expect(logs.join("\n")).toMatch(/1 running timer not included: Acme \/ App \(14h 0m so far\)/);
+    expect(logs.join("\n")).not.toMatch(/App\s.*0\.00h/);
+  });
+});
+
+describe("date-only entries (field report F1)", () => {
+  /**
+   * SKIPPED: belongs to the time-model package. The hosted server runs in UTC,
+   * so "2026-11-09" is stored as UTC midnight: 7 PM on 8 November in New York.
+   */
+  it.skip("are stored on the typed day in the user's time zone", async () => {
+    const before = process.env.TZ;
+    process.env.TZ = "UTC";
+    try {
+      const api = fakeApi();
+      await handleLog(api, { project: "p1", minutes: 480, date: "2026-11-09" }, { json: true });
+      const [, input] = api.calls.find(([m]: any) => m === "createTask");
+      expect(new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(input.startAt)).toBe("2026-11-09");
+    } finally {
+      if (before === undefined) delete process.env.TZ; else process.env.TZ = before;
+    }
   });
 });
